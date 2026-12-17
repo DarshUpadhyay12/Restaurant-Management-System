@@ -1,0 +1,17 @@
+{
+  "name": "qr-restaurant-management",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "shared",
+    "server",
+    "client"
+  ],
+  "scripts": {
+    "dev:server": "npm run dev --workspace=@qrms/server",
+    "dev:client": "npm run dev --workspace=@qrms/client",
+    "build": "npm run build --workspace=@qrms/shared && npm run build --workspace=@qrms/server && npm run build --workspace=@qrms/client",
+    "test": "npm run test --workspace=@qrms/server",
+    "typecheck": "npm run typecheck --workspace=@qrms/shared && npm run typecheck --workspace=@qrms/server && npm run typecheck --workspace=@qrms/client"
+  }
+}
