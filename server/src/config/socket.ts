@@ -84,9 +84,14 @@ export function initSocketServer(httpServer: HttpServer): Server {
   customerNs.use(async (socket, next) => {
     try {
       const cookies = parseCookiesHeader(socket.handshake.headers.cookie);
-      const token = cookies['guest_session'];
+      const authGuestToken =
+        typeof socket.handshake.auth?.guestToken === 'string' &&
+        socket.handshake.auth.guestToken.trim().length > 0
+          ? socket.handshake.auth.guestToken.trim()
+          : undefined;
+      const token = cookies['guest_session'] || authGuestToken;
       if (!token) {
-        next(new Error('UNAUTHORIZED: Missing guest_session cookie'));
+        next(new Error('UNAUTHORIZED: Missing guest session token'));
         return;
       }
 

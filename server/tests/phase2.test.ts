@@ -404,8 +404,47 @@ describe('Individual Table QR Validation & Session Binding (No Dropdown / No PIN
 
     expect(bindRes.status).toBe(200);
     expect(bindRes.body.data.table.label).toBe('Table 1');
+    expect(bindRes.body.data.guestToken).toBeTruthy();
     expect(bindRes.headers['set-cookie']?.[0]).toContain('guest_session=');
     expect(bindRes.headers['set-cookie']?.[0]).toContain('HttpOnly');
+
+    // Verify X-Guest-Session header fallback works when cross-site mobile browsers block third-party cookies
+    mockPrisma.guestSession.findUnique.mockResolvedValue({
+      id: 'gs-1',
+      tableSessionId: 'ts-1',
+      tokenHash: hashToken(bindRes.body.data.guestToken),
+      isActive: true,
+      expiresAt: new Date(Date.now() + 60_000),
+      tableSession: {
+        id: 'ts-1',
+        status: 'ACTIVE',
+        tableId: TABLE_ID,
+        restaurantId: RESTAURANT_ID,
+        table: {
+          id: TABLE_ID,
+          label: 'Table 1',
+          zone: 'Main Hall',
+          status: TableStatus.OCCUPIED,
+          deletedAt: null,
+          isSelectable: true,
+          qrCodes: [{ id: 'qr-table-1', status: QrCodeStatus.ACTIVE }],
+        },
+        restaurant: {
+          id: RESTAURANT_ID,
+          name: 'Spice Garden Bistro',
+          currency: Currency.INR,
+          taxRate: new Prisma.Decimal(5),
+          serviceChargeRate: new Prisma.Decimal(0),
+        },
+      },
+    });
+
+    const headerSessionRes = await request(app)
+      .get('/api/v1/qr/session')
+      .set('X-Guest-Session', bindRes.body.data.guestToken);
+
+    expect(headerSessionRes.status).toBe(200);
+    expect(headerSessionRes.body.data.table.label).toBe('Table 1');
   });
 
   it('rejects frontend-supplied tableId manipulation and revoked QR tokens on bind', async () => {

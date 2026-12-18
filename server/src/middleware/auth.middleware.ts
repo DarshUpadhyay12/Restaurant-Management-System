@@ -10,7 +10,20 @@ import { logger } from '../utils/logger.js';
 import { AppError } from './error.middleware.js';
 
 export const GUEST_COOKIE_NAME = 'guest_session';
+export const GUEST_HEADER_NAME = 'x-guest-session';
 export const REFRESH_COOKIE_NAME = 'staff_refresh_token';
+
+export function extractGuestToken(req: Request): string | undefined {
+  const cookieToken = req.cookies?.[GUEST_COOKIE_NAME];
+  if (typeof cookieToken === 'string' && cookieToken.trim().length > 0) {
+    return cookieToken.trim();
+  }
+  const headerVal = req.headers[GUEST_HEADER_NAME];
+  if (typeof headerVal === 'string' && headerVal.trim().length > 0) {
+    return headerVal.trim();
+  }
+  return undefined;
+}
 
 export async function authenticateStaff(
   req: Request,
@@ -72,7 +85,7 @@ export async function authenticateGuest(
   next: NextFunction,
 ): Promise<void> {
   try {
-    const token = req.cookies?.[GUEST_COOKIE_NAME] as string | undefined;
+    const token = extractGuestToken(req);
     if (!token) {
       throw new AppError(401, 'GUEST_SESSION_REQUIRED', 'Please scan the QR code placed on your table');
     }

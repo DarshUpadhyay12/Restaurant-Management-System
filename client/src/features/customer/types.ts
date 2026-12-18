@@ -22,6 +22,7 @@ export interface BoundSession {
   restaurant: { id: string; name: string; currency: string };
   paymentMode?: 'CASH_ONLY';
   expiresAt?: string;
+  guestToken?: string;
 }
 
 export interface ModifierOption {

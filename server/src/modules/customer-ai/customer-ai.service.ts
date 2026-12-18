@@ -1,5 +1,6 @@
 import type { Request, Response } from 'express';
 import { prisma } from '../../config/prisma.js';
+import { extractGuestToken } from '../../middleware/auth.middleware.js';
 import { AppError } from '../../middleware/error.middleware.js';
 import { hashToken, verifyGuestSessionToken } from '../../utils/crypto.js';
 
@@ -44,8 +45,8 @@ export class CustomerAiService {
     tableId: string;
     sessionExpired: boolean;
   }> {
-    // 1. Extract guest_session cookie — this is the ONLY way to identify the customer
-    const token = (req as any).cookies?.guest_session as string | undefined;
+    // 1. Extract guest session from httpOnly cookie OR X-Guest-Session header (for cross-origin mobile browsers)
+    const token = extractGuestToken(req);
 
     if (!token) {
       throw new AppError(401, 'GUEST_SESSION_REQUIRED', 'Please scan the QR code placed on your table');

@@ -2,6 +2,7 @@ import { Router, type CookieOptions } from 'express';
 import { env } from '../../config/env.js';
 import {
   authenticateGuest,
+  extractGuestToken,
   GUEST_COOKIE_NAME,
 } from '../../middleware/auth.middleware.js';
 import { asyncHandler } from '../../middleware/error.middleware.js';
@@ -45,7 +46,7 @@ qrRouter.post(
   validate({ body: qrBindSchema }),
   asyncHandler(async (req, res) => {
     const { token } = req.body as { token: string };
-    const existingGuestToken = req.cookies?.[GUEST_COOKIE_NAME] as string | undefined;
+    const existingGuestToken = extractGuestToken(req);
     const result = await bindGuestToTableByQrToken({
       token,
       ip: req.ip,
@@ -54,7 +55,13 @@ qrRouter.post(
     });
 
     res.cookie(GUEST_COOKIE_NAME, result.signedToken, guestCookieOptions(result.expiresAt));
-    res.status(200).json({ success: true, data: result.session });
+    res.status(200).json({
+      success: true,
+      data: {
+        ...result.session,
+        guestToken: result.signedToken,
+      },
+    });
   }),
 );
 

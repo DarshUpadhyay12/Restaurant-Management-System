@@ -19,7 +19,13 @@ import { EmptyState, SkeletonBlock } from '../../components/ui/Feedback';
 import { LuxuryDishCard } from '../../components/ui/LuxuryDishCard';
 import { Modal } from '../../components/ui/Modal';
 import { useToast } from '../../components/ui/Toast';
-import { apiRequest, ApiRequestError, resolveApiUrl } from '../../lib/api';
+import {
+  apiRequest,
+  ApiRequestError,
+  clearStoredGuestToken,
+  resolveApiUrl,
+  setStoredGuestToken,
+} from '../../lib/api';
 import { formatINR } from '../../lib/format';
 import { useRealtimeSocket } from '../../lib/socket';
 import { CartCheckoutDrawer } from './components/CartCheckoutDrawer';
@@ -139,6 +145,9 @@ export function CustomerDinePage() {
         if (!active) return;
         setMenu(menuData);
         if (session) {
+          if (session.guestToken) {
+            setStoredGuestToken(session.guestToken);
+          }
           setBoundSession(session);
           const saved = readSavedCart(`qrms_cart_${session.table.id}`);
           setCart(reconcileCartWithMenu(saved, menuData.categories));
@@ -150,13 +159,14 @@ export function CustomerDinePage() {
       })
       .catch((failure: { source?: 'qr' | 'menu'; err?: unknown }) => {
         if (!active) return;
-        setBoundSession(null);
         const rawErr = failure?.err ?? failure;
         const msg =
           rawErr instanceof ApiRequestError
             ? rawErr.message
             : 'Unable to reach the restaurant server. Please ensure the backend & database are running.';
         if (failure?.source === 'qr') {
+          clearStoredGuestToken();
+          setBoundSession(null);
           setQrError(msg);
         } else {
           setLoadError(msg);
@@ -308,6 +318,13 @@ export function CustomerDinePage() {
         description: `Cash bill ${result.bill.invoiceNumber} (${formatINR(result.bill.totalAmount)}) is PENDING cash payment.`,
       });
     } catch (err) {
+      if (
+        err instanceof ApiRequestError &&
+        (err.code.startsWith('GUEST_SESSION_') || err.code === 'TABLE_UNAVAILABLE')
+      ) {
+        setCartOpen(false);
+        setBoundSession(null);
+      }
       notify({
         type: 'error',
         title: 'Could not place order',

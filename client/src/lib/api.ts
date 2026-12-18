@@ -21,6 +21,31 @@ export class ApiRequestError extends Error {
 
 const ACCESS_TOKEN_KEY = 'qrms_access_token';
 const STAFF_USER_KEY = 'qrms_staff_user';
+const GUEST_TOKEN_KEY = 'qrms_guest_session_token';
+
+export function getStoredGuestToken(): string | null {
+  try {
+    return localStorage.getItem(GUEST_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredGuestToken(token: string): void {
+  try {
+    localStorage.setItem(GUEST_TOKEN_KEY, token);
+  } catch {
+    // Ignore storage quota / private mode errors
+  }
+}
+
+export function clearStoredGuestToken(): void {
+  try {
+    localStorage.removeItem(GUEST_TOKEN_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 export interface StaffUser {
   id: string;
@@ -84,6 +109,11 @@ async function fetchWithStaffAuth(
     if (token) {
       requestHeaders.set('Authorization', `Bearer ${token}`);
     }
+  } else {
+    const guestToken = getStoredGuestToken();
+    if (guestToken && !requestHeaders.has('X-Guest-Session')) {
+      requestHeaders.set('X-Guest-Session', guestToken);
+    }
   }
 
   const res = await fetch(resolveApiUrl(path), {
@@ -117,9 +147,20 @@ export async function apiRequest<T>(
   };
 
   if (!res.ok || payload.success === false) {
+    const errCode = payload.error?.code ?? 'REQUEST_FAILED';
+    if (
+      !options.auth &&
+      (errCode === 'GUEST_SESSION_REQUIRED' ||
+        errCode === 'GUEST_SESSION_INVALID' ||
+        errCode === 'GUEST_SESSION_EXPIRED' ||
+        errCode === 'GUEST_SESSION_REVOKED' ||
+        errCode === 'TABLE_UNAVAILABLE')
+    ) {
+      clearStoredGuestToken();
+    }
     throw new ApiRequestError(
       res.status,
-      payload.error?.code ?? 'REQUEST_FAILED',
+      errCode,
       payload.error?.message ?? `Request failed (${res.status})`,
     );
   }

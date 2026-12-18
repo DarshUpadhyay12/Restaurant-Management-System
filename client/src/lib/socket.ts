@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { io, type Socket } from 'socket.io-client';
-import { getStoredAccessToken, resolveApiUrl } from './api';
+import { getStoredAccessToken, getStoredGuestToken, resolveApiUrl } from './api';
 
 export type SocketNamespace = '/customer' | '/kds' | '/admin';
 
@@ -25,6 +25,7 @@ export function useRealtimeSocket(
     }
 
     const token = namespace === '/customer' ? undefined : getStoredAccessToken();
+    const guestToken = namespace === '/customer' ? getStoredGuestToken() : undefined;
     if (namespace !== '/customer' && !token) {
       setConnected(false);
       return;
@@ -33,6 +34,7 @@ export function useRealtimeSocket(
     const socket = io(resolveApiUrl(namespace), {
       withCredentials: true,
       ...(token ? { auth: { token } } : {}),
+      ...(guestToken ? { auth: { guestToken } } : {}),
       transports: ['websocket', 'polling'],
       reconnection: true,
       reconnectionDelay: 1000,
