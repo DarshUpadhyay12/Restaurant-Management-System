@@ -94,7 +94,7 @@ export function AdminPaymentsPage() {
       notify({
         type: 'success',
         title: 'Cash payment marked PAID',
-        description: `Receipt ${res.receiptNumber}`,
+        description: `Receipt ${res.receiptNumber} · Table freed & ready for next guests`,
       });
       await loadPayments();
     } catch (err) {

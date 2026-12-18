@@ -1,6 +1,15 @@
 import crypto from 'node:crypto';
-import { BillStatus, Currency, PaymentMethod, PaymentStatus, Prisma } from '@prisma/client';
+import {
+  BillStatus,
+  Currency,
+  PaymentMethod,
+  PaymentStatus,
+  Prisma,
+  TableSessionStatus,
+  TableStatus,
+} from '@prisma/client';
 import { prisma } from '../../config/prisma.js';
+import { emitBillUpdated } from '../../config/socket.js';
 import { AppError } from '../../middleware/error.middleware.js';
 import { recordAuditLog } from '../../utils/audit.js';
 import type {
@@ -75,7 +84,7 @@ export class CashPaymentService implements PaymentStrategy {
   }
 
   async markPaid(input: MarkPaymentPaidInput): Promise<PaymentSummary> {
-    return prisma.$transaction(async (tx) => {
+    const { finalized, billTotalAmount, tableSessionId } = await prisma.$transaction(async (tx) => {
       const existing = await tx.payment.findFirst({
         where: { id: input.paymentId, restaurantId: input.restaurantId },
         include: { bill: true },
@@ -123,6 +132,57 @@ export class CashPaymentService implements PaymentStrategy {
         },
       });
 
+      let tableFreed = false;
+      if (isFullyPaid && existing.bill.tableSessionId) {
+        const remainingOpenBills = await tx.bill.count({
+          where: {
+            tableSessionId: existing.bill.tableSessionId,
+            id: { not: existing.billId },
+            status: { in: [BillStatus.OPEN, BillStatus.PARTIALLY_PAID] },
+          },
+        });
+
+        if (remainingOpenBills === 0) {
+          await tx.tableSession.updateMany({
+            where: {
+              id: existing.bill.tableSessionId,
+              status: { in: [TableSessionStatus.ACTIVE, TableSessionStatus.BILL_REQUESTED] },
+            },
+            data: {
+              status: TableSessionStatus.CLOSED,
+              closedAt: paidAt,
+            },
+          });
+
+          await tx.guestSession.updateMany({
+            where: {
+              tableSessionId: existing.bill.tableSessionId,
+              isActive: true,
+            },
+            data: { isActive: false },
+          });
+
+          const otherActiveSessions = await tx.tableSession.count({
+            where: {
+              tableId: existing.bill.tableId,
+              status: { in: [TableSessionStatus.ACTIVE, TableSessionStatus.BILL_REQUESTED] },
+            },
+          });
+
+          if (otherActiveSessions === 0) {
+            const freed = await tx.table.updateMany({
+              where: {
+                id: existing.bill.tableId,
+                status: TableStatus.OCCUPIED,
+                deletedAt: null,
+              },
+              data: { status: TableStatus.AVAILABLE },
+            });
+            tableFreed = freed.count > 0;
+          }
+        }
+      }
+
       await recordAuditLog(
         {
           restaurantId: input.restaurantId,
@@ -133,32 +193,50 @@ export class CashPaymentService implements PaymentStrategy {
           diffJson: {
             billId: existing.billId,
             orderId: existing.orderId,
+            tableId: existing.bill.tableId,
+            tableSessionId: existing.bill.tableSessionId,
             amountInr: existing.amount.toFixed(2),
             receiptNumber,
+            tableFreed,
           },
         },
         tx,
       );
 
-      const finalized = await tx.payment.findUniqueOrThrow({
+      const paymentRow = await tx.payment.findUniqueOrThrow({
         where: { id: existing.id },
       });
 
       return {
-        id: finalized.id,
-        restaurantId: finalized.restaurantId,
-        billId: finalized.billId,
-        orderId: finalized.orderId,
-        receiptNumber: finalized.receiptNumber,
-        amount: finalized.amount.toFixed(2),
-        currency: finalized.currency,
-        method: finalized.method,
-        status: finalized.status,
-        collectedByUserId: finalized.collectedByUserId,
-        paidAt: finalized.paidAt,
-        createdAt: finalized.createdAt,
+        finalized: paymentRow,
+        billTotalAmount: Number(existing.bill.totalAmount),
+        tableSessionId: existing.bill.tableSessionId,
       };
     });
+
+    if (tableSessionId) {
+      emitBillUpdated({
+        restaurantId: input.restaurantId,
+        tableSessionId,
+        billId: finalized.billId,
+        totalAmount: billTotalAmount,
+      });
+    }
+
+    return {
+      id: finalized.id,
+      restaurantId: finalized.restaurantId,
+      billId: finalized.billId,
+      orderId: finalized.orderId,
+      receiptNumber: finalized.receiptNumber,
+      amount: finalized.amount.toFixed(2),
+      currency: finalized.currency,
+      method: finalized.method,
+      status: finalized.status,
+      collectedByUserId: finalized.collectedByUserId,
+      paidAt: finalized.paidAt,
+      createdAt: finalized.createdAt,
+    };
   }
 
   async getReceipt(paymentId: string, restaurantId: string) {

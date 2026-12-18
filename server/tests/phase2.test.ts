@@ -36,12 +36,14 @@ const mockTx = {
   },
   tableSession: {
     findFirst: vi.fn(),
+    count: vi.fn(),
     create: vi.fn(),
     update: vi.fn(),
     updateMany: vi.fn(),
   },
   table: {
     update: vi.fn(),
+    updateMany: vi.fn(),
   },
   guestSession: {
     count: vi.fn(),
@@ -67,6 +69,7 @@ const mockTx = {
     findUniqueOrThrow: vi.fn(),
   },
   bill: {
+    count: vi.fn(),
     update: vi.fn(),
   },
 };
@@ -535,11 +538,18 @@ describe('CASH-ONLY Payments & Receipts', () => {
       status: PaymentStatus.PENDING,
       bill: {
         id: BILL_ID,
+        tableId: TABLE_ID,
+        tableSessionId: 'ts-paid-1',
         totalAmount: new Prisma.Decimal('450.00'),
         paidAmount: new Prisma.Decimal('0.00'),
       },
     });
     mockTx.payment.updateMany.mockResolvedValueOnce({ count: 1 });
+    mockTx.bill.count.mockResolvedValueOnce(0);
+    mockTx.tableSession.updateMany.mockResolvedValueOnce({ count: 1 });
+    mockTx.guestSession.updateMany.mockResolvedValueOnce({ count: 1 });
+    mockTx.tableSession.count.mockResolvedValueOnce(0);
+    mockTx.table.updateMany.mockResolvedValueOnce({ count: 1 });
     mockTx.payment.findUniqueOrThrow.mockResolvedValueOnce({
       id: PAYMENT_ID,
       restaurantId: RESTAURANT_ID,
@@ -565,6 +575,24 @@ describe('CASH-ONLY Payments & Receipts', () => {
     expect(markRes.body.data.collectedByUserId).toBe(WAITER_ID);
     expect(markRes.body.data.receiptNumber).toMatch(/^RCP-/);
     expect(mockTx.auditLog.create).toHaveBeenCalledTimes(1);
+    expect(mockTx.tableSession.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ id: 'ts-paid-1' }),
+        data: expect.objectContaining({ status: 'CLOSED' }),
+      }),
+    );
+    expect(mockTx.guestSession.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ tableSessionId: 'ts-paid-1', isActive: true }),
+        data: { isActive: false },
+      }),
+    );
+    expect(mockTx.table.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ id: TABLE_ID, status: TableStatus.OCCUPIED }),
+        data: { status: TableStatus.AVAILABLE },
+      }),
+    );
 
     // Prevent double-marking a PAID payment
     mockTx.payment.findFirst.mockResolvedValueOnce({
