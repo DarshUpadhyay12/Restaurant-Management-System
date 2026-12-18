@@ -15,6 +15,7 @@ import {
   UtensilsCrossed,
   X,
 } from 'lucide-react';
+import { BrandLogo } from '../../components/ui/BrandLogo';
 import {
   apiRequest,
   clearStaffAuthSession,
@@ -92,16 +93,21 @@ export function AdminLayout() {
           collapsed ? 'w-[78px]' : 'w-[264px]'
         }`}
       >
-        <div className="flex h-16 items-center justify-between border-b border-walnut/50 px-4">
-          {!collapsed && (
-            <div className="min-w-0">
-              <span className="block truncate font-serif text-lg font-semibold tracking-tight text-ivory">
-                FoodForest
-              </span>
-              <span className="block text-[11px] uppercase tracking-[0.16em] text-gold-champagne">
-                Management Suite
-              </span>
+        <div className="flex h-16 items-center justify-between gap-2 border-b border-walnut/50 px-3.5">
+          {!collapsed ? (
+            <div className="flex min-w-0 items-center gap-3">
+              <BrandLogo size="md" />
+              <div className="min-w-0">
+                <span className="block truncate font-serif text-lg font-semibold leading-tight tracking-tight text-ivory">
+                  FoodForest
+                </span>
+                <span className="block truncate text-[10px] uppercase tracking-[0.16em] text-gold-champagne">
+                  Management Suite
+                </span>
+              </div>
             </div>
+          ) : (
+            <BrandLogo size="sm" className="mx-auto" />
           )}
           <button
             type="button"
@@ -109,7 +115,7 @@ export function AdminLayout() {
             aria-expanded={!collapsed}
             aria-controls="admin-sidebar"
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className="rounded-lg p-2 text-champagne transition-colors hover:bg-walnut/50 hover:text-ivory"
+            className="shrink-0 rounded-lg p-1.5 text-champagne transition-colors hover:bg-walnut/50 hover:text-ivory"
           >
             {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
           </button>
@@ -164,8 +170,18 @@ export function AdminLayout() {
             onClick={() => setMobileOpen(false)}
           />
           <aside className="relative z-10 flex w-72 flex-col bg-espresso text-ivory shadow-editorial-lg">
-            <div className="flex h-16 items-center justify-between border-b border-walnut/50 px-5">
-              <span className="font-serif text-lg font-semibold">FoodForest</span>
+            <div className="flex h-16 items-center justify-between border-b border-walnut/50 px-4">
+              <div className="flex min-w-0 items-center gap-3">
+                <BrandLogo size="md" />
+                <div className="min-w-0">
+                  <span className="block truncate font-serif text-lg font-semibold leading-tight text-ivory">
+                    FoodForest
+                  </span>
+                  <span className="block truncate text-[10px] uppercase tracking-[0.16em] text-gold-champagne">
+                    Management Suite
+                  </span>
+                </div>
+              </div>
               <button
                 type="button"
                 onClick={() => setMobileOpen(false)}

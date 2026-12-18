@@ -14,6 +14,7 @@ import {
   UtensilsCrossed,
   X,
 } from 'lucide-react';
+import { BrandLogo } from '../../components/ui/BrandLogo';
 import { Button } from '../../components/ui/Button';
 import { EmptyState, SkeletonBlock } from '../../components/ui/Feedback';
 import { LuxuryDishCard } from '../../components/ui/LuxuryDishCard';
@@ -431,8 +432,8 @@ export function CustomerDinePage() {
         <div className="mx-auto w-full max-w-xl">
           <div className="overflow-hidden rounded-3xl border border-antique-gold/45 bg-cream/80 shadow-editorial-lg">
             <div className="bg-espresso px-6 py-8 text-center text-ivory sm:px-10">
-              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-antique-gold/60 bg-walnut/40 text-gold-champagne">
-                <QrCode className="h-7 w-7" />
+              <div className="mx-auto flex justify-center">
+                <BrandLogo size="xl" />
               </div>
               <p className="mt-4 text-[11px] font-semibold uppercase tracking-[0.2em] text-gold-champagne">
                 Table QR Check-In
@@ -505,9 +506,7 @@ export function CustomerDinePage() {
       <header className="sticky top-0 z-30 border-b border-champagne/90 bg-ivory/92 backdrop-blur-md">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
           <div className="flex min-w-0 items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-antique-gold/60 bg-espresso text-gold-champagne shadow-sm">
-              <UtensilsCrossed className="h-4 w-4" />
-            </div>
+            <BrandLogo size="md" />
             <div className="min-w-0">
               <span className="block truncate font-serif text-lg font-semibold tracking-tight text-espresso sm:text-xl">
                 {boundSession?.restaurant.name ?? menu?.restaurant.name ?? 'FoodForest'}

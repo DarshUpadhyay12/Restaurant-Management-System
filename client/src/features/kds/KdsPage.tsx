@@ -15,6 +15,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
+import { BrandLogo } from '../../components/ui/BrandLogo';
 import { Button } from '../../components/ui/Button';
 import { EmptyState, SkeletonBlock } from '../../components/ui/Feedback';
 import { useToast } from '../../components/ui/Toast';
@@ -405,11 +406,11 @@ export function KdsPage() {
               <ArrowLeft className="h-3.5 w-3.5" />
               Admin
             </Link>
-            <div className="flex items-center gap-2">
-              <ChefHat className="h-5 w-5 text-gold-champagne" />
+            <div className="flex items-center gap-3">
+              <BrandLogo size="sm" />
               <div>
                 <h1 className="font-serif text-xl font-semibold leading-none text-ivory">
-                  Kitchen Display System
+                  FoodForest · Kitchen Display
                 </h1>
                 <p className="mt-0.5 text-[11px] text-champagne/80">
                   Live station routing & preparation queue

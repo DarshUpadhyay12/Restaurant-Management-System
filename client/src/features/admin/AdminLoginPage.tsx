@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { motion, useReducedMotion } from 'framer-motion';
 import { Lock, Mail } from 'lucide-react';
+import { BrandLogo } from '../../components/ui/BrandLogo';
 import { Button } from '../../components/ui/Button';
 import {
   apiRequest,
@@ -47,10 +48,18 @@ export function AdminLoginPage() {
           <span className="inline-block rounded-full border border-antique-gold/50 px-3.5 py-1 text-xs font-semibold uppercase tracking-[0.2em] text-gold-champagne">
             Hospitality Command
           </span>
-          <h1 className="mt-6 font-serif text-5xl font-semibold leading-tight text-ivory">
-            FoodForest
-          </h1>
-          <p className="mt-4 max-w-md text-base leading-relaxed text-champagne/85">
+          <div className="mt-6 flex items-center gap-4">
+            <BrandLogo size="xl" />
+            <div>
+              <h1 className="font-serif text-5xl font-semibold leading-tight text-ivory">
+                FoodForest
+              </h1>
+              <p className="mt-1 text-xs uppercase tracking-[0.2em] text-gold-champagne">
+                Management Suite
+              </p>
+            </div>
+          </div>
+          <p className="mt-5 max-w-md text-base leading-relaxed text-champagne/85">
             Curated culinary operations, individual per-table QR ordering, and transparent cash
             settlement—designed with editorial precision.
           </p>
@@ -80,6 +89,17 @@ export function AdminLoginPage() {
           transition={{ duration: 0.3 }}
           className="w-full max-w-md rounded-2xl border border-champagne bg-cream/70 p-8 shadow-editorial"
         >
+          <div className="mb-5 flex items-center gap-3 border-b border-champagne pb-4 lg:hidden">
+            <BrandLogo size="md" />
+            <div>
+              <p className="font-serif text-lg font-semibold leading-tight text-espresso">
+                FoodForest
+              </p>
+              <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-gold-text">
+                Management Suite
+              </p>
+            </div>
+          </div>
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-gold-text">
             Staff Portal
           </p>
