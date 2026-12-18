@@ -25,6 +25,12 @@ export interface PaymentSummary {
   currency: Currency;
   method: PaymentMethod;
   status: PaymentStatus;
+  provider?: string;
+  stripePaymentIntentId?: string | null;
+  cardBrand?: string | null;
+  cardLast4?: string | null;
+  failureCode?: string | null;
+  failureMessage?: string | null;
   collectedByUserId: string | null;
   paidAt: Date | null;
   createdAt: Date;

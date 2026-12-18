@@ -12,7 +12,14 @@ export interface QrValidateResponse {
     status: string;
   };
   qrStatus: 'ACTIVE' | 'REVOKED';
-  paymentMode: 'CASH_ONLY';
+  paymentMode: 'CASH_ONLY' | 'CASH_OR_CARD_TEST';
+}
+
+export interface StripePublicConfig {
+  enabled: boolean;
+  mode: 'test';
+  publishableKey: string | null;
+  currency: 'INR';
 }
 
 export interface BoundSession {
@@ -20,7 +27,7 @@ export interface BoundSession {
   tableSessionId: string;
   table: { id: string; label: string; zone: string };
   restaurant: { id: string; name: string; currency: string };
-  paymentMode?: 'CASH_ONLY';
+  paymentMode?: 'CASH_ONLY' | 'CASH_OR_CARD_TEST';
   expiresAt?: string;
   guestToken?: string;
 }
@@ -116,9 +123,21 @@ export interface SessionOrdersData {
       reason: string | null;
       createdAt: string;
     }>;
-    payments: Array<{ id: string; status: string; amount: number; receiptNumber: string | null }>;
+    payments: Array<{
+      id: string;
+      status: string;
+      method?: 'CASH' | 'CARD';
+      provider?: string;
+      stripePaymentIntentId?: string | null;
+      cardBrand?: string | null;
+      cardLast4?: string | null;
+      failureMessage?: string | null;
+      amount: number;
+      receiptNumber: string | null;
+    }>;
   }>;
   bill: {
+    id: string;
     invoiceNumber: string;
     subtotal: number;
     taxAmount: number;

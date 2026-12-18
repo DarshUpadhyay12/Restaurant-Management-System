@@ -30,7 +30,11 @@ interface OverviewResponse {
     tableLabel: string;
     amountInr: number;
     method: string;
-    status: 'PENDING' | 'PAID' | 'VOIDED';
+    provider?: string;
+    cardBrand?: string | null;
+    cardLast4?: string | null;
+    stripePaymentIntentId?: string | null;
+    status: 'PENDING' | 'PAID' | 'FAILED' | 'VOIDED';
     receiptNumber: string | null;
     collectedByName: string | null;
     paidAt: string | null;
@@ -201,7 +205,7 @@ export function AdminOverviewPage() {
 
           <div className="mt-6 rounded-xl border border-champagne bg-ivory/80 p-4">
             <p className="text-xs font-semibold uppercase tracking-wider text-walnut">
-              Cumulative Settled Cash
+              Cumulative Settled Revenue
             </p>
             <p className="tabular-nums mt-1 font-serif text-2xl font-semibold text-espresso">
               {formatINR(data.kpis.totalRevenueInr)}
@@ -210,10 +214,10 @@ export function AdminOverviewPage() {
         </section>
       </div>
 
-      {/* Recent Cash Payments Table */}
+      {/* Recent Payments Table */}
       <section className="overflow-hidden rounded-2xl border border-champagne bg-cream/65 shadow-editorial">
         <div className="flex items-center justify-between border-b border-champagne px-6 py-4">
-          <h2 className="font-serif text-xl font-semibold text-espresso">Recent Cash Activity</h2>
+          <h2 className="font-serif text-xl font-semibold text-espresso">Recent Payment Activity</h2>
           <Link to="/admin/payments" className="text-sm font-semibold text-gold-text hover:underline">
             View all payments
           </Link>
@@ -234,9 +238,10 @@ export function AdminOverviewPage() {
                 <tr>
                   <th className="px-6 py-3 font-semibold">Invoice / Order</th>
                   <th className="px-6 py-3 font-semibold">Table</th>
+                  <th className="px-6 py-3 font-semibold">Method</th>
                   <th className="px-6 py-3 font-semibold">Amount</th>
                   <th className="px-6 py-3 font-semibold">Status</th>
-                  <th className="px-6 py-3 font-semibold">Collected By</th>
+                  <th className="px-6 py-3 font-semibold">Reference / Staff</th>
                   <th className="px-6 py-3 font-semibold">Time</th>
                 </tr>
               </thead>
@@ -250,6 +255,11 @@ export function AdminOverviewPage() {
                       )}
                     </td>
                     <td className="px-6 py-3.5 text-walnut">{p.tableLabel}</td>
+                    <td className="px-6 py-3.5">
+                      <Badge tone={p.method === 'CARD' ? 'gold' : 'neutral'}>
+                        {p.method}
+                      </Badge>
+                    </td>
                     <td className="tabular-nums px-6 py-3.5 font-semibold text-espresso">
                       {formatINR(p.amountInr)}
                     </td>
@@ -266,7 +276,12 @@ export function AdminOverviewPage() {
                         {p.status}
                       </Badge>
                     </td>
-                    <td className="px-6 py-3.5 text-walnut">{p.collectedByName ?? '—'}</td>
+                    <td className="px-6 py-3.5 text-xs text-walnut">
+                      {p.collectedByName ??
+                        (p.cardLast4
+                          ? `${p.cardBrand ?? 'CARD'} •••• ${p.cardLast4}`
+                          : p.stripePaymentIntentId ?? '—')}
+                    </td>
                     <td className="px-6 py-3.5 text-xs text-walnut">
                       {formatDateTime(p.paidAt ?? p.createdAt)}
                     </td>

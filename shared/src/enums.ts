@@ -54,10 +54,12 @@ export enum BillStatus {
 
 export enum PaymentMethod {
   CASH = 'CASH',
+  CARD = 'CARD',
 }
 
 export enum PaymentStatus {
   PENDING = 'PENDING',
   PAID = 'PAID',
+  FAILED = 'FAILED',
   VOIDED = 'VOIDED',
 }

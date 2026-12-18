@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   Banknote,
+  CreditCard,
   Edit3,
   Minus,
   Plus,
@@ -17,6 +18,10 @@ import { EmptyState } from '../../../components/ui/Feedback';
 import { resolveApiUrl } from '../../../lib/api';
 import { formatINR } from '../../../lib/format';
 import type { BoundSession, CartItem } from '../types';
+import {
+  StripeTestCardForm,
+  type VerifiedStripePaymentResult,
+} from './StripeTestCardForm';
 
 interface CartCheckoutDrawerProps {
   open: boolean;
@@ -31,6 +36,14 @@ interface CartCheckoutDrawerProps {
   onRemoveItem: (key: string) => void;
   onEditItem: (item: CartItem) => void;
   onPlaceCashOrder: () => Promise<void>;
+  stripeEnabled: boolean;
+  stripePublishableKey: string | null;
+  onCreateStripeCartIntent: () => Promise<{
+    paymentIntentId: string;
+    clientSecret: string | null;
+  }>;
+  onStripeOrderVerified: (result: VerifiedStripePaymentResult) => Promise<void>;
+  onStripePaymentFailed: (message: string) => void;
   onSelectTablePrompt: () => void;
   placingOrder: boolean;
 }
@@ -48,15 +61,28 @@ export function CartCheckoutDrawer({
   onRemoveItem,
   onEditItem,
   onPlaceCashOrder,
+  stripeEnabled,
+  stripePublishableKey,
+  onCreateStripeCartIntent,
+  onStripeOrderVerified,
+  onStripePaymentFailed,
   onSelectTablePrompt,
   placingOrder,
 }: CartCheckoutDrawerProps) {
   const reducedMotion = useReducedMotion();
   const [step, setStep] = useState<'cart' | 'checkout'>('cart');
+  const [paymentMethod, setPaymentMethod] = useState<'CASH' | 'CARD'>('CASH');
 
   useEffect(() => {
-    if (!open) setStep('cart');
+    if (!open) {
+      setStep('cart');
+      setPaymentMethod('CASH');
+    }
   }, [open]);
+
+  const cardAvailable = Boolean(
+    stripeEnabled && stripePublishableKey && stripePublishableKey.startsWith('pk_test_'),
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -114,7 +140,11 @@ export function CartCheckoutDrawer({
                 )}
                 <div>
                   <h2 id="cart-drawer-title" className="font-serif text-xl font-semibold text-espresso">
-                    {step === 'cart' ? 'Your Dining Tray' : 'Cash Order Checkout'}
+                    {step === 'cart'
+                      ? 'Your Dining Tray'
+                      : paymentMethod === 'CARD'
+                        ? 'Card Checkout (Test)'
+                        : 'Cash Order Checkout'}
                   </h2>
                   <p className="text-xs text-walnut">
                     {boundSession
@@ -327,18 +357,64 @@ export function CartCheckoutDrawer({
                     />
                   </div>
 
-                  <div className="rounded-2xl border border-antique-gold/60 bg-cream p-4">
-                    <div className="flex items-center justify-between">
-                      <span className="inline-flex items-center gap-2 text-sm font-bold text-espresso">
-                        <Banknote className="h-4 w-4 text-gold-text" />
-                        Payment Method: CASH ONLY
+                  <div className="space-y-3 rounded-2xl border border-antique-gold/60 bg-cream p-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold uppercase tracking-wider text-espresso">
+                        Select Payment Method
                       </span>
-                      <Badge tone="amber">PENDING</Badge>
+                      <Badge tone={paymentMethod === 'CARD' ? 'gold' : 'amber'}>
+                        {paymentMethod === 'CARD' ? 'STRIPE TEST' : 'CASH'}
+                      </Badge>
                     </div>
-                    <p className="mt-2 text-xs leading-relaxed text-walnut">
-                      No online payment is collected here. Place your order now and pay in cash
-                      (INR ₹) at the counter or with our staff at your table.
-                    </p>
+
+                    <div className={`grid gap-2 ${cardAvailable ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                      <button
+                        type="button"
+                        onClick={() => setPaymentMethod('CASH')}
+                        className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold transition-colors ${
+                          paymentMethod === 'CASH'
+                            ? 'border-espresso bg-espresso text-ivory'
+                            : 'border-champagne bg-ivory text-espresso hover:bg-champagne/50'
+                        }`}
+                      >
+                        <Banknote className="h-4 w-4" />
+                        <span>Pay Cash</span>
+                      </button>
+
+                      {cardAvailable && (
+                        <button
+                          type="button"
+                          onClick={() => setPaymentMethod('CARD')}
+                          className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold transition-colors ${
+                            paymentMethod === 'CARD'
+                              ? 'border-espresso bg-espresso text-ivory'
+                              : 'border-champagne bg-ivory text-espresso hover:bg-champagne/50'
+                          }`}
+                        >
+                          <CreditCard className="h-4 w-4" />
+                          <span>Card (Test Mode)</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {paymentMethod === 'CASH' ? (
+                      <p className="text-xs leading-relaxed text-walnut">
+                        Place your order now and pay cash (INR ₹) at the counter or with our staff
+                        at your table.
+                      </p>
+                    ) : (
+                      stripePublishableKey && (
+                        <StripeTestCardForm
+                          publishableKey={stripePublishableKey}
+                          amountInr={total}
+                          buttonLabel="Pay & Place Order"
+                          disabled={hasUnavailableItem || !boundSession}
+                          onCreateIntent={onCreateStripeCartIntent}
+                          onVerifiedSuccess={onStripeOrderVerified}
+                          onPaymentFailed={onStripePaymentFailed}
+                        />
+                      )
+                    )}
                   </div>
                 </div>
               )}
@@ -387,9 +463,9 @@ export function CartCheckoutDrawer({
                       setStep('checkout');
                     }}
                   >
-                    {boundSession ? 'Proceed to Cash Checkout →' : 'Scan Table QR to Checkout'}
+                    {boundSession ? 'Proceed to Checkout →' : 'Scan Table QR to Checkout'}
                   </Button>
-                ) : (
+                ) : paymentMethod === 'CASH' ? (
                   <Button
                     className="w-full"
                     size="lg"
@@ -399,7 +475,7 @@ export function CartCheckoutDrawer({
                   >
                     Place Order · Pay {formatINR(total)} Cash
                   </Button>
-                )}
+                ) : null}
               </div>
             )}
           </motion.aside>

@@ -1,29 +1,24 @@
-import crypto from 'node:crypto';
 import {
   BillStatus,
   Currency,
   PaymentMethod,
   PaymentStatus,
   Prisma,
-  TableSessionStatus,
-  TableStatus,
 } from '@prisma/client';
 import { prisma } from '../../config/prisma.js';
 import { emitBillUpdated } from '../../config/socket.js';
 import { AppError } from '../../middleware/error.middleware.js';
 import { recordAuditLog } from '../../utils/audit.js';
+import {
+  generateReceiptNumber,
+  settleBillAndReleaseTableIfFullyPaidTx,
+} from './settlement.helper.js';
 import type {
   CreatePendingPaymentInput,
   MarkPaymentPaidInput,
   PaymentStrategy,
   PaymentSummary,
 } from './payment.strategy.js';
-
-function generateReceiptNumber(): string {
-  const datePart = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-  const randomPart = crypto.randomBytes(5).toString('hex').toUpperCase();
-  return `RCP-${datePart}-${randomPart}`;
-}
 
 export class CashPaymentService implements PaymentStrategy {
   public readonly method = PaymentMethod.CASH;
@@ -120,68 +115,15 @@ export class CashPaymentService implements PaymentStrategy {
         throw new AppError(409, 'CONCURRENT_PAYMENT_UPDATE', 'Payment state changed concurrently');
       }
 
-      const nextPaidAmount = existing.bill.paidAmount.add(existing.amount);
-      const isFullyPaid = nextPaidAmount.gte(existing.bill.totalAmount);
-
-      await tx.bill.update({
-        where: { id: existing.billId },
-        data: {
-          paidAmount: nextPaidAmount,
-          status: isFullyPaid ? BillStatus.PAID : BillStatus.PARTIALLY_PAID,
-          ...(isFullyPaid ? { settledAt: paidAt } : {}),
-        },
+      const { tableFreed } = await settleBillAndReleaseTableIfFullyPaidTx(tx, {
+        billId: existing.billId,
+        tableId: existing.bill.tableId,
+        tableSessionId: existing.bill.tableSessionId,
+        billTotalAmount: existing.bill.totalAmount,
+        billPaidAmount: existing.bill.paidAmount,
+        newlyPaidAmount: existing.amount,
+        settledAt: paidAt,
       });
-
-      let tableFreed = false;
-      if (isFullyPaid && existing.bill.tableSessionId) {
-        const remainingOpenBills = await tx.bill.count({
-          where: {
-            tableSessionId: existing.bill.tableSessionId,
-            id: { not: existing.billId },
-            status: { in: [BillStatus.OPEN, BillStatus.PARTIALLY_PAID] },
-          },
-        });
-
-        if (remainingOpenBills === 0) {
-          await tx.tableSession.updateMany({
-            where: {
-              id: existing.bill.tableSessionId,
-              status: { in: [TableSessionStatus.ACTIVE, TableSessionStatus.BILL_REQUESTED] },
-            },
-            data: {
-              status: TableSessionStatus.CLOSED,
-              closedAt: paidAt,
-            },
-          });
-
-          await tx.guestSession.updateMany({
-            where: {
-              tableSessionId: existing.bill.tableSessionId,
-              isActive: true,
-            },
-            data: { isActive: false },
-          });
-
-          const otherActiveSessions = await tx.tableSession.count({
-            where: {
-              tableId: existing.bill.tableId,
-              status: { in: [TableSessionStatus.ACTIVE, TableSessionStatus.BILL_REQUESTED] },
-            },
-          });
-
-          if (otherActiveSessions === 0) {
-            const freed = await tx.table.updateMany({
-              where: {
-                id: existing.bill.tableId,
-                status: TableStatus.OCCUPIED,
-                deletedAt: null,
-              },
-              data: { status: TableStatus.AVAILABLE },
-            });
-            tableFreed = freed.count > 0;
-          }
-        }
-      }
 
       await recordAuditLog(
         {
@@ -279,6 +221,12 @@ export class CashPaymentService implements PaymentStrategy {
       invoiceNumber: payment.bill.invoiceNumber,
       method: payment.method,
       status: payment.status,
+      provider: payment.provider,
+      stripePaymentIntentId: payment.stripePaymentIntentId,
+      cardBrand: payment.cardBrand,
+      cardLast4: payment.cardLast4,
+      failureCode: payment.failureCode,
+      failureMessage: payment.failureMessage,
       currency: payment.currency,
       amountPaidInr: payment.amount.toFixed(2),
       paidAt: payment.paidAt,

@@ -52,6 +52,265 @@ export interface PlaceOrderItemInput {
   modifierOptionIds: string[];
 }
 
+export interface PreparedOrderLine {
+  menuItemId: string;
+  stationId: string | null;
+  itemName: string;
+  unitPrice: Prisma.Decimal;
+  quantity: number;
+  lineTotal: Prisma.Decimal;
+  notes: string | null;
+  modifiers: Array<{
+    modifierOptionId: string;
+    nameSnapshot: string;
+    priceDelta: Prisma.Decimal;
+  }>;
+}
+
+export interface PricedCartSummary {
+  restaurant: {
+    id: string;
+    taxRate: Prisma.Decimal;
+    serviceChargeRate: Prisma.Decimal;
+  };
+  orderSubtotal: Prisma.Decimal;
+  orderTax: Prisma.Decimal;
+  orderServiceCharge: Prisma.Decimal;
+  orderTotal: Prisma.Decimal;
+  preparedItems: PreparedOrderLine[];
+}
+
+/**
+ * Validates selected menu items & modifiers against PostgreSQL and calculates
+ * authoritative INR amounts using Decimal arithmetic.
+ */
+export async function validateAndPriceOrderItemsTx(
+  tx: Prisma.TransactionClient,
+  restaurantId: string,
+  items: PlaceOrderItemInput[],
+): Promise<PricedCartSummary> {
+  const restaurant = await tx.restaurant.findUniqueOrThrow({
+    where: { id: restaurantId },
+  });
+
+  const menuItemIds = [...new Set(items.map((i) => i.menuItemId))];
+  const dbMenuItems = await tx.menuItem.findMany({
+    where: {
+      id: { in: menuItemIds },
+      restaurantId,
+      deletedAt: null,
+      isAvailable: true,
+    },
+    include: {
+      modifierGroups: {
+        include: { options: { where: { isAvailable: true } } },
+      },
+    },
+  });
+
+  const menuItemMap = new Map(dbMenuItems.map((m) => [m.id, m]));
+  let orderSubtotal = new Prisma.Decimal(0);
+  const preparedItems: PreparedOrderLine[] = [];
+
+  for (const itemInput of items) {
+    const dbItem = menuItemMap.get(itemInput.menuItemId);
+    if (!dbItem) {
+      throw new AppError(
+        400,
+        'ITEM_UNAVAILABLE',
+        'One or more selected menu items are unavailable',
+      );
+    }
+
+    const optionMap = new Map(
+      dbItem.modifierGroups.flatMap((g) => g.options.map((o) => [o.id, o])),
+    );
+
+    for (const group of dbItem.modifierGroups) {
+      const groupOptionIds = new Set(group.options.map((o) => o.id));
+      const selectedForGroup = itemInput.modifierOptionIds.filter((id) =>
+        groupOptionIds.has(id),
+      );
+      const minReq = group.isRequired ? Math.max(1, group.minSelect) : group.minSelect;
+      if (selectedForGroup.length < minReq) {
+        throw new AppError(
+          400,
+          'MODIFIER_REQUIRED',
+          `Please select at least ${minReq} option(s) for ${group.name}`,
+        );
+      }
+      if (selectedForGroup.length > group.maxSelect) {
+        throw new AppError(
+          400,
+          'MODIFIER_LIMIT_EXCEEDED',
+          `You can select at most ${group.maxSelect} option(s) for ${group.name}`,
+        );
+      }
+    }
+
+    let modifierSum = new Prisma.Decimal(0);
+    const itemModifiers: Array<{
+      modifierOptionId: string;
+      nameSnapshot: string;
+      priceDelta: Prisma.Decimal;
+    }> = [];
+
+    for (const optId of itemInput.modifierOptionIds) {
+      const dbOpt = optionMap.get(optId);
+      if (!dbOpt) {
+        throw new AppError(400, 'INVALID_MODIFIER', 'Selected modifier option is invalid');
+      }
+      modifierSum = modifierSum.add(dbOpt.priceDelta);
+      itemModifiers.push({
+        modifierOptionId: dbOpt.id,
+        nameSnapshot: dbOpt.name,
+        priceDelta: dbOpt.priceDelta,
+      });
+    }
+
+    const unitTotal = dbItem.price.add(modifierSum);
+    const lineTotal = unitTotal.mul(itemInput.quantity);
+    orderSubtotal = orderSubtotal.add(lineTotal);
+
+    preparedItems.push({
+      menuItemId: dbItem.id,
+      stationId: dbItem.stationId,
+      itemName: dbItem.name,
+      unitPrice: dbItem.price,
+      quantity: itemInput.quantity,
+      lineTotal,
+      notes: itemInput.notes ?? null,
+      modifiers: itemModifiers,
+    });
+  }
+
+  const orderTax = orderSubtotal.mul(restaurant.taxRate).div(100);
+  const orderServiceCharge = orderSubtotal.mul(restaurant.serviceChargeRate).div(100);
+  const orderTotal = orderSubtotal.add(orderTax).add(orderServiceCharge);
+
+  return {
+    restaurant: {
+      id: restaurant.id,
+      taxRate: restaurant.taxRate,
+      serviceChargeRate: restaurant.serviceChargeRate,
+    },
+    orderSubtotal,
+    orderTax,
+    orderServiceCharge,
+    orderTotal,
+    preparedItems,
+  };
+}
+
+export async function createOrderWithBillTx(
+  tx: Prisma.TransactionClient,
+  input: {
+    restaurantId: string;
+    tableId: string;
+    tableSessionId: string;
+    guestSessionId: string;
+    billId?: string;
+    idempotencyKey?: string;
+    specialInstructions?: string;
+    items: PlaceOrderItemInput[];
+    statusReason?: string;
+  },
+) {
+  const priced = await validateAndPriceOrderItemsTx(tx, input.restaurantId, input.items);
+
+  let bill = input.billId
+    ? await tx.bill.findUnique({ where: { id: input.billId } })
+    : await tx.bill.findFirst({
+        where: {
+          tableSessionId: input.tableSessionId,
+          status: { in: [BillStatus.OPEN, BillStatus.PARTIALLY_PAID] },
+        },
+      });
+
+  if (!bill) {
+    bill = await tx.bill.create({
+      data: {
+        invoiceNumber: generateInvoiceNumber(),
+        restaurantId: input.restaurantId,
+        tableId: input.tableId,
+        tableSessionId: input.tableSessionId,
+        currency: Currency.INR,
+      },
+    });
+  }
+
+  const order = await tx.order.create({
+    data: {
+      orderNumber: generateOrderNumber(),
+      restaurantId: input.restaurantId,
+      tableId: input.tableId,
+      tableSessionId: input.tableSessionId,
+      guestSessionId: input.guestSessionId,
+      billId: bill.id,
+      idempotencyKey: input.idempotencyKey ?? null,
+      orderType: OrderType.DINE_IN,
+      status: OrderStatus.PENDING_CONFIRMATION,
+      subtotal: priced.orderSubtotal,
+      specialInstructions: input.specialInstructions ?? null,
+      items: {
+        create: priced.preparedItems.map((item) => ({
+          menuItemId: item.menuItemId,
+          stationId: item.stationId,
+          itemName: item.itemName,
+          unitPrice: item.unitPrice,
+          quantity: item.quantity,
+          lineTotal: item.lineTotal,
+          notes: item.notes,
+          status: OrderItemStatus.QUEUED,
+          ...(item.modifiers.length > 0
+            ? {
+                modifiers: {
+                  create: item.modifiers,
+                },
+              }
+            : {}),
+        })),
+      },
+      statusHistory: {
+        create: {
+          fromStatus: null,
+          toStatus: OrderStatus.PENDING_CONFIRMATION,
+          reason: input.statusReason ?? 'Customer placed order via Table QR',
+        },
+      },
+    },
+    include: {
+      items: { include: { modifiers: true } },
+      table: { select: { label: true, zone: true } },
+    },
+  });
+
+  const nextSubtotal = bill.subtotal.add(priced.orderSubtotal);
+  const nextTax = nextSubtotal.mul(priced.restaurant.taxRate).div(100);
+  const nextService = nextSubtotal.mul(priced.restaurant.serviceChargeRate).div(100);
+  const nextTotal = nextSubtotal.add(nextTax).add(nextService).sub(bill.discountAmount);
+
+  const updatedBill = await tx.bill.update({
+    where: { id: bill.id },
+    data: {
+      subtotal: nextSubtotal,
+      taxAmount: nextTax,
+      serviceCharge: nextService,
+      totalAmount: nextTotal,
+    },
+  });
+
+  const stationIds = [
+    ...new Set(
+      order.items
+        .map((i) => i.stationId)
+        .filter((sid): sid is string => typeof sid === 'string' && sid.length > 0),
+    ),
+  ];
+
+  return { order, updatedBill, priced, stationIds };
+}
+
 export async function placeCustomerOrder(input: {
   restaurantId: string;
   tableId: string;
@@ -110,213 +369,30 @@ export async function placeCustomerOrder(input: {
   let txResult;
   try {
     txResult = await prisma.$transaction(async (tx) => {
-    const restaurant = await tx.restaurant.findUniqueOrThrow({
-      where: { id: input.restaurantId },
-    });
-
-    const menuItemIds = [...new Set(input.items.map((i) => i.menuItemId))];
-    const dbMenuItems = await tx.menuItem.findMany({
-      where: {
-        id: { in: menuItemIds },
-        restaurantId: input.restaurantId,
-        deletedAt: null,
-        isAvailable: true,
-      },
-      include: {
-        modifierGroups: {
-          include: { options: { where: { isAvailable: true } } },
-        },
-      },
-    });
-
-    const menuItemMap = new Map(dbMenuItems.map((m) => [m.id, m]));
-
-    let orderSubtotal = new Prisma.Decimal(0);
-    const preparedItems: Array<{
-      menuItemId: string;
-      stationId: string | null;
-      itemName: string;
-      unitPrice: Prisma.Decimal;
-      quantity: number;
-      lineTotal: Prisma.Decimal;
-      notes: string | null;
-      modifiers: Array<{ modifierOptionId: string; nameSnapshot: string; priceDelta: Prisma.Decimal }>;
-    }> = [];
-
-    for (const itemInput of input.items) {
-      const dbItem = menuItemMap.get(itemInput.menuItemId);
-      if (!dbItem) {
-        throw new AppError(
-          400,
-          'ITEM_UNAVAILABLE',
-          'One or more selected menu items are unavailable',
-        );
-      }
-
-      const optionMap = new Map(
-        dbItem.modifierGroups.flatMap((g) => g.options.map((o) => [o.id, o])),
-      );
-
-      for (const group of dbItem.modifierGroups) {
-        const groupOptionIds = new Set(group.options.map((o) => o.id));
-        const selectedForGroup = itemInput.modifierOptionIds.filter((id) =>
-          groupOptionIds.has(id),
-        );
-        const minReq = group.isRequired ? Math.max(1, group.minSelect) : group.minSelect;
-        if (selectedForGroup.length < minReq) {
-          throw new AppError(
-            400,
-            'MODIFIER_REQUIRED',
-            `Please select at least ${minReq} option(s) for ${group.name}`,
-          );
-        }
-        if (selectedForGroup.length > group.maxSelect) {
-          throw new AppError(
-            400,
-            'MODIFIER_LIMIT_EXCEEDED',
-            `You can select at most ${group.maxSelect} option(s) for ${group.name}`,
-          );
-        }
-      }
-
-      let modifierSum = new Prisma.Decimal(0);
-      const itemModifiers: Array<{
-        modifierOptionId: string;
-        nameSnapshot: string;
-        priceDelta: Prisma.Decimal;
-      }> = [];
-
-      for (const optId of itemInput.modifierOptionIds) {
-        const dbOpt = optionMap.get(optId);
-        if (!dbOpt) {
-          throw new AppError(400, 'INVALID_MODIFIER', 'Selected modifier option is invalid');
-        }
-        modifierSum = modifierSum.add(dbOpt.priceDelta);
-        itemModifiers.push({
-          modifierOptionId: dbOpt.id,
-          nameSnapshot: dbOpt.name,
-          priceDelta: dbOpt.priceDelta,
-        });
-      }
-
-      const unitTotal = dbItem.price.add(modifierSum);
-      const lineTotal = unitTotal.mul(itemInput.quantity);
-      orderSubtotal = orderSubtotal.add(lineTotal);
-
-      preparedItems.push({
-        menuItemId: dbItem.id,
-        stationId: dbItem.stationId,
-        itemName: dbItem.name,
-        unitPrice: dbItem.price,
-        quantity: itemInput.quantity,
-        lineTotal,
-        notes: itemInput.notes ?? null,
-        modifiers: itemModifiers,
-      });
-    }
-
-    let bill = await tx.bill.findFirst({
-      where: {
-        tableSessionId: input.tableSessionId,
-        status: { in: [BillStatus.OPEN, BillStatus.PARTIALLY_PAID] },
-      },
-    });
-
-    if (!bill) {
-      bill = await tx.bill.create({
-        data: {
-          invoiceNumber: generateInvoiceNumber(),
-          restaurantId: input.restaurantId,
-          tableId: input.tableId,
-          tableSessionId: input.tableSessionId,
-          currency: Currency.INR,
-        },
-      });
-    }
-
-    const order = await tx.order.create({
-      data: {
-        orderNumber: generateOrderNumber(),
-        restaurantId: input.restaurantId,
-        tableId: input.tableId,
-        tableSessionId: input.tableSessionId,
-        guestSessionId: input.guestSessionId,
-        billId: bill.id,
-        idempotencyKey: input.idempotencyKey ?? null,
-        orderType: OrderType.DINE_IN,
-        status: OrderStatus.PENDING_CONFIRMATION,
-        subtotal: orderSubtotal,
-        specialInstructions: input.specialInstructions ?? null,
-        items: {
-          create: preparedItems.map((item) => ({
-            menuItemId: item.menuItemId,
-            stationId: item.stationId,
-            itemName: item.itemName,
-            unitPrice: item.unitPrice,
-            quantity: item.quantity,
-            lineTotal: item.lineTotal,
-            notes: item.notes,
-            status: OrderItemStatus.QUEUED,
-            ...(item.modifiers.length > 0
-              ? {
-                  modifiers: {
-                    create: item.modifiers,
-                  },
-                }
-              : {}),
-          })),
-        },
-        statusHistory: {
-          create: {
-            fromStatus: null,
-            toStatus: OrderStatus.PENDING_CONFIRMATION,
-            reason: 'Customer placed order via Common QR',
-          },
-        },
-      },
-      include: {
-        items: { include: { modifiers: true } },
-        table: { select: { label: true, zone: true } },
-      },
-    });
-
-    const nextSubtotal = bill.subtotal.add(orderSubtotal);
-    const nextTax = nextSubtotal.mul(restaurant.taxRate).div(100);
-    const nextService = nextSubtotal.mul(restaurant.serviceChargeRate).div(100);
-    const nextTotal = nextSubtotal.add(nextTax).add(nextService).sub(bill.discountAmount);
-
-    const updatedBill = await tx.bill.update({
-      where: { id: bill.id },
-      data: {
-        subtotal: nextSubtotal,
-        taxAmount: nextTax,
-        serviceCharge: nextService,
-        totalAmount: nextTotal,
-      },
+    const { order, updatedBill, priced, stationIds } = await createOrderWithBillTx(tx, {
+      restaurantId: input.restaurantId,
+      tableId: input.tableId,
+      tableSessionId: input.tableSessionId,
+      guestSessionId: input.guestSessionId,
+      idempotencyKey: input.idempotencyKey,
+      specialInstructions: input.specialInstructions,
+      items: input.items,
+      statusReason: 'Customer placed cash order via Table QR',
     });
 
     const cashPayment = await tx.payment.create({
       data: {
         restaurantId: input.restaurantId,
-        billId: bill.id,
+        billId: updatedBill.id,
         orderId: order.id,
-        amount: orderSubtotal
-          .add(orderSubtotal.mul(restaurant.taxRate).div(100))
-          .add(orderSubtotal.mul(restaurant.serviceChargeRate).div(100)),
+        amount: priced.orderTotal,
         currency: Currency.INR,
         method: PaymentMethod.CASH,
         status: PaymentStatus.PENDING,
+        provider: 'CASH',
         notes: 'Awaiting cash payment at restaurant',
       },
     });
-
-    const stationIds = [
-      ...new Set(
-        order.items
-          .map((i) => i.stationId)
-          .filter((sid): sid is string => typeof sid === 'string' && sid.length > 0),
-      ),
-    ];
 
     return {
       stationIds,
@@ -453,6 +529,12 @@ export async function getGuestSessionOrders(tableSessionId: string) {
           id: true,
           status: true,
           method: true,
+          provider: true,
+          stripePaymentIntentId: true,
+          cardBrand: true,
+          cardLast4: true,
+          failureCode: true,
+          failureMessage: true,
           currency: true,
           amount: true,
           receiptNumber: true,
@@ -558,6 +640,12 @@ export async function listAdminOrders(
           id: true,
           status: true,
           method: true,
+          provider: true,
+          stripePaymentIntentId: true,
+          cardBrand: true,
+          cardLast4: true,
+          failureCode: true,
+          failureMessage: true,
           amount: true,
           receiptNumber: true,
           paidAt: true,

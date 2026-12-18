@@ -303,7 +303,7 @@ export function AdminOrdersPage() {
                   <th className="px-5 py-3 font-semibold">Items</th>
                   <th className="px-5 py-3 font-semibold">Subtotal</th>
                   <th className="px-5 py-3 font-semibold">Status</th>
-                  <th className="px-5 py-3 font-semibold">Cash</th>
+                  <th className="px-5 py-3 font-semibold">Payment</th>
                   <th className="px-5 py-3 font-semibold">Age</th>
                   <th className="px-5 py-3 font-semibold text-right">Actions</th>
                 </tr>
@@ -336,12 +336,12 @@ export function AdminOrdersPage() {
                             tone={
                               payment.status === 'PAID'
                                 ? 'sage'
-                                : payment.status === 'VOIDED'
+                                : payment.status === 'VOIDED' || payment.status === 'FAILED'
                                   ? 'burgundy'
                                   : 'amber'
                             }
                           >
-                            {payment.status}
+                            {payment.method} · {payment.status}
                           </Badge>
                         ) : (
                           '—'

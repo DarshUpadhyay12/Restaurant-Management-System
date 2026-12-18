@@ -9,6 +9,7 @@ import { env } from '../../config/env.js';
 import { prisma } from '../../config/prisma.js';
 import { AppError } from '../../middleware/error.middleware.js';
 import { recordAuditLog } from '../../utils/audit.js';
+import { isStripeTestModeEnabled } from '../payments/stripe-payment.service.js';
 import {
   decryptQrToken,
   encryptQrToken,
@@ -250,6 +251,10 @@ function assertValidTableQrRecord(qrRecord: {
   }
 }
 
+function getCurrentPaymentMode() {
+  return isStripeTestModeEnabled() ? ('CASH_OR_CARD_TEST' as const) : ('CASH_ONLY' as const);
+}
+
 export async function validateTableQrToken(rawToken: string) {
   const tokenHash = hashToken(rawToken.trim());
 
@@ -294,7 +299,7 @@ export async function validateTableQrToken(rawToken: string) {
       status: qrRecord.table.status,
     },
     qrStatus: qrRecord.status,
-    paymentMode: 'CASH_ONLY' as const,
+    paymentMode: getCurrentPaymentMode(),
   };
 }
 
@@ -380,7 +385,7 @@ export async function bindGuestToTableByQrToken(input: {
                   name: qrRecord.restaurant.name,
                   currency: qrRecord.restaurant.currency,
                 },
-                paymentMode: 'CASH_ONLY' as const,
+                paymentMode: getCurrentPaymentMode(),
                 expiresAt: existingGuest.expiresAt.toISOString(),
               },
             };
@@ -500,7 +505,7 @@ export async function bindGuestToTableByQrToken(input: {
           name: qrRecord.restaurant.name,
           currency: qrRecord.restaurant.currency,
         },
-        paymentMode: 'CASH_ONLY' as const,
+        paymentMode: getCurrentPaymentMode(),
         expiresAt: expiresAt.toISOString(),
       },
     };
@@ -563,7 +568,7 @@ export async function getGuestSessionDetails(guestSessionId: string) {
       name: restaurant.name,
       currency: restaurant.currency,
     },
-    paymentMode: 'CASH_ONLY' as const,
+    paymentMode: getCurrentPaymentMode(),
     expiresAt: session.expiresAt.toISOString(),
     qrStatus: QrCodeStatus.ACTIVE,
   };

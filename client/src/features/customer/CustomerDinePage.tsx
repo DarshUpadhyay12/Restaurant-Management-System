@@ -31,6 +31,7 @@ import { formatINR } from '../../lib/format';
 import { useRealtimeSocket } from '../../lib/socket';
 import { CartCheckoutDrawer } from './components/CartCheckoutDrawer';
 import { DishCustomizationSheet } from './components/DishCustomizationSheet';
+import type { VerifiedStripePaymentResult } from './components/StripeTestCardForm';
 import { TableOrdersModal } from './components/TableOrdersModal';
 import {
   reconcileCartWithMenu,
@@ -40,6 +41,7 @@ import {
   type CustomerMenuItem,
   type MenuResponse,
   type SessionOrdersData,
+  type StripePublicConfig,
 } from './types';
 
 function readSavedCart(storageKey: string): CartItem[] {
@@ -82,6 +84,16 @@ export function CustomerDinePage() {
   const [sessionOrders, setSessionOrders] = useState<SessionOrdersData | null>(null);
   const [ordersModalOpen, setOrdersModalOpen] = useState(false);
   const [aiPreviewOpen, setAiPreviewOpen] = useState(false);
+  const [stripeConfig, setStripeConfig] = useState<StripePublicConfig | null>(null);
+  const [verifiedReceipt, setVerifiedReceipt] = useState<VerifiedStripePaymentResult | null>(null);
+  const billSettleIdemRef = useRef<string>(crypto.randomUUID());
+
+  const envPublishableKey = (import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY ?? '').trim();
+  const activePublishableKey = useMemo(() => {
+    const candidate = envPublishableKey || stripeConfig?.publishableKey || '';
+    return candidate.startsWith('pk_test_') ? candidate : null;
+  }, [envPublishableKey, stripeConfig?.publishableKey]);
+  const stripeEnabled = Boolean(stripeConfig?.enabled && activePublishableKey);
 
   useEffect(() => {
     if (!cartStorageKey) return;
@@ -141,10 +153,12 @@ export function CustomerDinePage() {
         throw { source: 'menu' as const, err };
       }),
       resolveSessionPromise,
+      apiRequest<StripePublicConfig>('/api/v1/payments/stripe/config').catch(() => null),
     ])
-      .then(([menuData, session]) => {
+      .then(([menuData, session, stripeCfg]) => {
         if (!active) return;
         setMenu(menuData);
+        setStripeConfig(stripeCfg);
         if (session) {
           if (session.guestToken) {
             setStoredGuestToken(session.guestToken);
@@ -334,6 +348,81 @@ export function CustomerDinePage() {
     } finally {
       setPlacingOrder(false);
     }
+  };
+
+  const handleCreateStripeCartIntent = async () => {
+    return apiRequest<{
+      paymentIntentId: string;
+      clientSecret: string | null;
+    }>('/api/v1/payments/stripe/create-intent', {
+      method: 'POST',
+      headers: {
+        'Idempotency-Key': idempotencyKeyRef.current,
+      },
+      body: JSON.stringify({
+        mode: 'CART_CHECKOUT',
+        idempotencyKey: idempotencyKeyRef.current,
+        specialInstructions: specialInstructions.trim() || undefined,
+        items: cart.map((c) => ({
+          menuItemId: c.menuItem.id,
+          quantity: c.quantity,
+          notes: c.notes || undefined,
+          modifierOptionIds: c.selectedOptionIds,
+        })),
+      }),
+    });
+  };
+
+  const handleCreateBillSettleIntent = async (billId: string) => {
+    return apiRequest<{
+      paymentIntentId: string;
+      clientSecret: string | null;
+    }>('/api/v1/payments/stripe/create-intent', {
+      method: 'POST',
+      headers: {
+        'Idempotency-Key': billSettleIdemRef.current,
+      },
+      body: JSON.stringify({
+        mode: 'SETTLE_BILL',
+        billId,
+        idempotencyKey: billSettleIdemRef.current,
+      }),
+    });
+  };
+
+  const handleStripePaymentVerified = async (verified: VerifiedStripePaymentResult) => {
+    idempotencyKeyRef.current = crypto.randomUUID();
+    billSettleIdemRef.current = crypto.randomUUID();
+
+    setCart([]);
+    setSpecialInstructions('');
+    setCartOpen(false);
+    setVerifiedReceipt(verified);
+
+    if (verified.tableFreed) {
+      clearStoredGuestToken();
+      setBoundSession(null);
+      setSessionOrders(null);
+      setOrdersModalOpen(false);
+    } else {
+      await refreshSessionOrders();
+    }
+
+    notify({
+      type: 'success',
+      title: 'Card Payment Confirmed (Test Mode)',
+      description: `Receipt ${verified.receiptNumber ?? ''} · ${formatINR(verified.amountInr)} paid`,
+    });
+  };
+
+  const handleStripePaymentFailed = (message: string) => {
+    idempotencyKeyRef.current = crypto.randomUUID();
+    billSettleIdemRef.current = crypto.randomUUID();
+    notify({
+      type: 'error',
+      title: 'Card payment failed',
+      description: message,
+    });
   };
 
   const filteredCategories = useMemo(() => {
@@ -851,7 +940,10 @@ export function CustomerDinePage() {
               {menu?.restaurant.name ?? 'FoodForest'}
             </span>
             <span className="mx-2 text-champagne">|</span>
-            <span>Individual Table QR Ordering · Cash Only (INR ₹)</span>
+            <span>
+              Individual Table QR Ordering ·{' '}
+              {stripeEnabled ? 'Cash & Card (Stripe Test Mode)' : 'Cash Only'} (INR ₹)
+            </span>
           </div>
           <Link
             to="/admin/login"
@@ -921,7 +1013,7 @@ export function CustomerDinePage() {
         onConfirm={handleConfirmDish}
       />
 
-      {/* Slide-over Dining Tray & Cash Checkout Drawer */}
+      {/* Slide-over Dining Tray & Checkout Drawer */}
       <CartCheckoutDrawer
         open={cartOpen}
         onClose={() => setCartOpen(false)}
@@ -935,18 +1027,86 @@ export function CustomerDinePage() {
         onRemoveItem={removeCartItem}
         onEditItem={handleEditCartItem}
         onPlaceCashOrder={handlePlaceCashOrder}
+        stripeEnabled={stripeEnabled}
+        stripePublishableKey={activePublishableKey}
+        onCreateStripeCartIntent={handleCreateStripeCartIntent}
+        onStripeOrderVerified={handleStripePaymentVerified}
+        onStripePaymentFailed={handleStripePaymentFailed}
         onSelectTablePrompt={handleSelectTablePrompt}
         placingOrder={placingOrder}
       />
 
-      {/* Active Table Session Orders & Cash Bill Modal */}
+      {/* Active Table Session Orders & Bill Modal */}
       <TableOrdersModal
         open={ordersModalOpen}
         onClose={() => setOrdersModalOpen(false)}
         boundSession={boundSession}
         sessionOrders={sessionOrders}
         socketConnected={customerSocketConnected}
+        stripeEnabled={stripeEnabled}
+        stripePublishableKey={activePublishableKey}
+        onCreateBillSettleIntent={handleCreateBillSettleIntent}
+        onStripeBillVerified={handleStripePaymentVerified}
+        onStripePaymentFailed={handleStripePaymentFailed}
       />
+
+      {/* Verified Stripe Test Payment Receipt Modal */}
+      <Modal
+        open={Boolean(verifiedReceipt)}
+        onClose={() => setVerifiedReceipt(null)}
+        title="Payment Confirmed (Stripe Test Mode)"
+        subtitle={
+          verifiedReceipt?.receiptNumber
+            ? `Receipt ${verifiedReceipt.receiptNumber}`
+            : 'Verified online payment'
+        }
+        maxWidthClass="max-w-md"
+      >
+        {verifiedReceipt && (
+          <div className="space-y-4 text-sm text-espresso">
+            <div className="rounded-2xl border border-sage/40 bg-sage/10 p-4">
+              <div className="flex items-center gap-2 font-semibold text-sage">
+                <CheckCircle2 className="h-5 w-5" />
+                <span>Test Card Payment Verified</span>
+              </div>
+              <p className="mt-1.5 text-xs leading-relaxed text-walnut">
+                {verifiedReceipt.tableFreed
+                  ? 'All orders for your table session are paid in full and the table has been released.'
+                  : 'Payment recorded toward your table bill.'}
+              </p>
+            </div>
+
+            <div className="space-y-2 rounded-xl border border-champagne bg-cream/65 p-4 text-xs">
+              <div className="flex justify-between">
+                <span className="text-walnut">Amount Paid</span>
+                <span className="tabular-nums font-bold text-espresso">
+                  {formatINR(verifiedReceipt.amountInr)}
+                </span>
+              </div>
+              {verifiedReceipt.cardLast4 && (
+                <div className="flex justify-between">
+                  <span className="text-walnut">Card</span>
+                  <span className="font-semibold text-espresso">
+                    {verifiedReceipt.cardBrand ?? 'CARD'} •••• {verifiedReceipt.cardLast4}
+                  </span>
+                </div>
+              )}
+              {verifiedReceipt.stripePaymentIntentId && (
+                <div className="flex justify-between gap-2">
+                  <span className="text-walnut">Transaction ID</span>
+                  <span className="truncate font-mono text-[11px] text-espresso">
+                    {verifiedReceipt.stripePaymentIntentId}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <Button className="w-full" onClick={() => setVerifiedReceipt(null)}>
+              Done
+            </Button>
+          </div>
+        )}
+      </Modal>
 
       {/* AI Restaurant Assistant Slot Modal (Phase 8) */}
       <Modal

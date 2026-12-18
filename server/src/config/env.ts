@@ -1,6 +1,12 @@
 import 'dotenv/config';
 import { z } from 'zod';
 
+const optionalTrimmed = () =>
+  z
+    .string()
+    .optional()
+    .transform((v) => (v && v.trim().length > 0 ? v.trim() : undefined));
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   PORT: z.coerce.number().int().positive().max(65535).default(4000),
@@ -14,6 +20,17 @@ const envSchema = z.object({
   LLM_API_KEY: z.string().optional(),
   LLM_BASE_URL: z.string().optional(),
   LLM_MODEL: z.string().optional(),
+  STRIPE_SECRET_KEY: optionalTrimmed().refine((v) => !v || v.startsWith('sk_test_'), {
+    message:
+      'STRIPE_SECRET_KEY must be a Stripe Test Mode key starting with sk_test_ (live keys are rejected)',
+  }),
+  STRIPE_WEBHOOK_SECRET: optionalTrimmed().refine((v) => !v || v.startsWith('whsec_'), {
+    message: 'STRIPE_WEBHOOK_SECRET must start with whsec_',
+  }),
+  STRIPE_PUBLISHABLE_KEY: optionalTrimmed().refine((v) => !v || v.startsWith('pk_test_'), {
+    message:
+      'STRIPE_PUBLISHABLE_KEY must be a Stripe Test Mode key starting with pk_test_ (live keys are rejected)',
+  }),
 });
 
 export type Env = z.infer<typeof envSchema>;

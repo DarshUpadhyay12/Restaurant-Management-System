@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { PaymentStatus, TableStatus, UserRole } from '@prisma/client';
+import { PaymentMethod, PaymentStatus, TableStatus, UserRole } from '@prisma/client';
 import { prisma } from '../../config/prisma.js';
 import { authenticateStaff } from '../../middleware/auth.middleware.js';
 import { asyncHandler } from '../../middleware/error.middleware.js';
@@ -43,10 +43,10 @@ analyticsRouter.get(
         _sum: { amount: true },
       }),
       prisma.payment.count({
-        where: { restaurantId, status: PaymentStatus.PENDING },
+        where: { restaurantId, method: PaymentMethod.CASH, status: PaymentStatus.PENDING },
       }),
       prisma.payment.aggregate({
-        where: { restaurantId, status: PaymentStatus.PENDING },
+        where: { restaurantId, method: PaymentMethod.CASH, status: PaymentStatus.PENDING },
         _sum: { amount: true },
       }),
       prisma.table.count({
@@ -116,6 +116,10 @@ analyticsRouter.get(
           tableLabel: p.bill.table.label,
           amountInr: Number(p.amount.toFixed(2)),
           method: p.method,
+          provider: p.provider,
+          cardBrand: p.cardBrand,
+          cardLast4: p.cardLast4,
+          stripePaymentIntentId: p.stripePaymentIntentId,
           status: p.status,
           receiptNumber: p.receiptNumber,
           collectedByName: p.collectedByUser?.name ?? null,

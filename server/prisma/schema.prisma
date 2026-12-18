@@ -65,14 +65,16 @@ enum BillStatus {
   VOIDED
 }
 
-// CASH ONLY for Phase 1/2+. Modular PaymentStrategy allows future expansion without changing core tables.
+// CASH + Stripe Test Mode CARD payments. Modular PaymentStrategy supports both without duplicating settlement logic.
 enum PaymentMethod {
   CASH
+  CARD
 }
 
 enum PaymentStatus {
   PENDING
   PAID
+  FAILED
   VOIDED
 }
 
@@ -539,28 +541,47 @@ model OrderItemModifier {
 }
 
 model Payment {
-  id                String        @id @default(uuid())
-  restaurantId      String
-  restaurant        Restaurant    @relation(fields: [restaurantId], references: [id])
-  billId            String
-  bill              Bill          @relation(fields: [billId], references: [id])
-  orderId           String?
-  order             Order?        @relation(fields: [orderId], references: [id])
-  receiptNumber     String?       @unique
-  amount            Decimal       @db.Decimal(12, 2)
-  currency          Currency      @default(INR)
-  method            PaymentMethod @default(CASH)
-  status            PaymentStatus @default(PENDING)
-  collectedByUserId String?
-  collectedByUser   User?         @relation("PaymentCollectedBy", fields: [collectedByUserId], references: [id])
-  paidAt            DateTime?
-  notes             String?
-  createdAt         DateTime      @default(now())
-  updatedAt         DateTime      @updatedAt
+  id                    String        @id @default(uuid())
+  restaurantId          String
+  restaurant            Restaurant    @relation(fields: [restaurantId], references: [id])
+  billId                String
+  bill                  Bill          @relation(fields: [billId], references: [id])
+  orderId               String?
+  order                 Order?        @relation(fields: [orderId], references: [id])
+  receiptNumber         String?       @unique
+  amount                Decimal       @db.Decimal(12, 2)
+  currency              Currency      @default(INR)
+  method                PaymentMethod @default(CASH)
+  status                PaymentStatus @default(PENDING)
+  provider              String        @default("CASH")
+  idempotencyKey        String?       @unique
+  stripePaymentIntentId String?       @unique
+  stripeChargeId        String?
+  cardBrand             String?
+  cardLast4             String?
+  failureCode           String?
+  failureMessage        String?
+  metadataJson          Json?
+  collectedByUserId     String?
+  collectedByUser       User?         @relation("PaymentCollectedBy", fields: [collectedByUserId], references: [id])
+  paidAt                DateTime?
+  notes                 String?
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
 
   @@index([restaurantId, status, createdAt])
   @@index([billId, status])
   @@index([orderId])
+}
+
+model StripeWebhookEvent {
+  id              String   @id @default(uuid())
+  stripeEventId   String   @unique
+  eventType       String
+  paymentIntentId String?
+  processedAt     DateTime @default(now())
+
+  @@index([paymentIntentId])
 }
 
 // ============================================================================

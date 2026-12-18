@@ -13,8 +13,14 @@ interface PaymentRecord {
   receiptNumber: string | null;
   amount: string;
   currency: string;
-  method: 'CASH';
-  status: 'PENDING' | 'PAID' | 'VOIDED';
+  method: 'CASH' | 'CARD';
+  provider: string;
+  stripePaymentIntentId: string | null;
+  cardBrand: string | null;
+  cardLast4: string | null;
+  failureCode: string | null;
+  failureMessage: string | null;
+  status: 'PENDING' | 'PAID' | 'FAILED' | 'VOIDED';
   paidAt: string | null;
   createdAt: string;
   bill: {
@@ -29,7 +35,13 @@ interface ReceiptDetails {
   paymentId: string;
   receiptNumber: string | null;
   invoiceNumber: string;
-  method: string;
+  method: 'CASH' | 'CARD';
+  provider?: string;
+  stripePaymentIntentId?: string | null;
+  cardBrand?: string | null;
+  cardLast4?: string | null;
+  failureCode?: string | null;
+  failureMessage?: string | null;
   status: string;
   currency: string;
   amountPaidInr: string;
@@ -59,7 +71,7 @@ export function AdminPaymentsPage() {
   const { notify } = useToast();
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState<'ALL' | 'PENDING' | 'PAID'>('ALL');
+  const [filter, setFilter] = useState<'ALL' | 'PENDING' | 'PAID' | 'FAILED'>('ALL');
   const [markingId, setMarkingId] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<ReceiptDetails | null>(null);
 
@@ -71,7 +83,7 @@ export function AdminPaymentsPage() {
     } catch (err) {
       notify({
         type: 'error',
-        title: 'Failed to load cash payments',
+        title: 'Failed to load payments',
         description: err instanceof ApiRequestError ? err.message : undefined,
       });
     } finally {
@@ -128,8 +140,8 @@ export function AdminPaymentsPage() {
   return (
     <div className="space-y-6">
       <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-champagne bg-cream/70 p-4 shadow-editorial">
-        <div className="flex gap-2">
-          {(['ALL', 'PENDING', 'PAID'] as const).map((tab) => (
+        <div className="flex flex-wrap gap-2">
+          {(['ALL', 'PENDING', 'PAID', 'FAILED'] as const).map((tab) => (
             <button
               key={tab}
               type="button"
@@ -140,11 +152,17 @@ export function AdminPaymentsPage() {
                   : 'bg-ivory text-walnut hover:bg-champagne/60'
               }`}
             >
-              {tab === 'ALL' ? 'All Cash Records' : tab === 'PENDING' ? 'Pending Cash' : 'Paid'}
+              {tab === 'ALL'
+                ? 'All Transactions'
+                : tab === 'PENDING'
+                  ? 'Pending'
+                  : tab === 'PAID'
+                    ? 'Paid'
+                    : 'Failed'}
             </button>
           ))}
         </div>
-        <Badge tone="gold">Cash-Only Policy · INR (₹)</Badge>
+        <Badge tone="gold">Cash + Stripe Test Mode · INR (₹)</Badge>
       </div>
 
       {loading ? (
@@ -152,8 +170,8 @@ export function AdminPaymentsPage() {
       ) : filtered.length === 0 ? (
         <EmptyState
           icon={<IndianRupee className="h-6 w-6" />}
-          title="No cash payments in this view"
-          description="Customer QR orders create PENDING cash records here for staff verification."
+          title="No payment records in this view"
+          description="Cash collections and Stripe Test Mode card transactions appear here automatically."
         />
       ) : (
         <div className="overflow-hidden rounded-2xl border border-champagne bg-cream/70 shadow-editorial">
@@ -163,9 +181,10 @@ export function AdminPaymentsPage() {
                 <tr>
                   <th className="px-6 py-3 font-semibold">Invoice / Order</th>
                   <th className="px-6 py-3 font-semibold">Table</th>
+                  <th className="px-6 py-3 font-semibold">Method</th>
                   <th className="px-6 py-3 font-semibold">Amount (INR)</th>
                   <th className="px-6 py-3 font-semibold">Status</th>
-                  <th className="px-6 py-3 font-semibold">Receipt / Staff</th>
+                  <th className="px-6 py-3 font-semibold">Transaction / Receipt</th>
                   <th className="px-6 py-3 font-semibold">Timestamp</th>
                   <th className="px-6 py-3 font-semibold text-right">Actions</th>
                 </tr>
@@ -180,6 +199,16 @@ export function AdminPaymentsPage() {
                       )}
                     </td>
                     <td className="px-6 py-4 text-walnut">{p.bill.table.label}</td>
+                    <td className="px-6 py-4">
+                      <Badge tone={p.method === 'CARD' ? 'gold' : 'neutral'}>
+                        {p.method === 'CARD' ? 'CARD (TEST)' : 'CASH'}
+                      </Badge>
+                      {p.cardLast4 && (
+                        <span className="mt-1 block text-[11px] text-walnut">
+                          {p.cardBrand ?? 'CARD'} •••• {p.cardLast4}
+                        </span>
+                      )}
+                    </td>
                     <td className="tabular-nums px-6 py-4 font-semibold text-espresso">
                       {formatINR(p.amount)}
                     </td>
@@ -197,15 +226,22 @@ export function AdminPaymentsPage() {
                       </Badge>
                     </td>
                     <td className="px-6 py-4 text-xs text-walnut">
-                      {p.receiptNumber ? (
-                        <>
-                          <span className="font-semibold text-espresso">{p.receiptNumber}</span>
-                          {p.collectedByUser && (
-                            <span className="block">By {p.collectedByUser.name}</span>
-                          )}
-                        </>
-                      ) : (
-                        'Awaiting cash collection'
+                      {p.receiptNumber && (
+                        <span className="block font-semibold text-espresso">{p.receiptNumber}</span>
+                      )}
+                      {p.stripePaymentIntentId && (
+                        <span className="block font-mono text-[11px] text-walnut">
+                          {p.stripePaymentIntentId}
+                        </span>
+                      )}
+                      {p.collectedByUser && (
+                        <span className="block">By {p.collectedByUser.name}</span>
+                      )}
+                      {p.status === 'FAILED' && p.failureMessage && (
+                        <span className="block text-burgundy">{p.failureMessage}</span>
+                      )}
+                      {!p.receiptNumber && !p.stripePaymentIntentId && p.status === 'PENDING' && (
+                        <span>Awaiting cash collection</span>
                       )}
                     </td>
                     <td className="px-6 py-4 text-xs text-walnut">
@@ -213,7 +249,7 @@ export function AdminPaymentsPage() {
                     </td>
                     <td className="px-6 py-4 text-right">
                       <div className="inline-flex items-center gap-2">
-                        {p.status === 'PENDING' && (
+                        {p.method === 'CASH' && p.status === 'PENDING' && (
                           <Button
                             size="sm"
                             isLoading={markingId === p.id}
@@ -241,11 +277,11 @@ export function AdminPaymentsPage() {
         </div>
       )}
 
-      {/* Printable Invoice & Cash Receipt Modal */}
+      {/* Printable Invoice & Payment Receipt Modal */}
       <Modal
         open={Boolean(receipt)}
         onClose={() => setReceipt(null)}
-        title="Cash Payment Receipt & Invoice"
+        title="Payment Receipt & Invoice"
         maxWidthClass="max-w-lg"
       >
         {receipt && (
@@ -264,8 +300,17 @@ export function AdminPaymentsPage() {
                 )}
               </p>
               <p className="mt-1 text-xs text-walnut">
-                Table: {receipt.table.label} ({receipt.table.zone}) · Method: CASH ({receipt.status})
+                Table: {receipt.table.label} ({receipt.table.zone}) · Method:{' '}
+                {receipt.method === 'CARD' ? 'CARD (Stripe Test Mode)' : 'CASH'} ({receipt.status})
               </p>
+              {receipt.stripePaymentIntentId && (
+                <p className="mt-1 font-mono text-[11px] text-walnut">
+                  Intent: {receipt.stripePaymentIntentId}
+                  {receipt.cardLast4
+                    ? ` · ${receipt.cardBrand ?? 'CARD'} •••• ${receipt.cardLast4}`
+                    : ''}
+                </p>
+              )}
             </div>
 
             <div className="space-y-2">
@@ -295,7 +340,9 @@ export function AdminPaymentsPage() {
                 <span className="tabular-nums">{formatINR(receipt.billSummary.totalAmount)}</span>
               </div>
               <div className="flex justify-between text-sage font-semibold">
-                <span>Cash Payment Amount</span>
+                <span>
+                  {receipt.method === 'CARD' ? 'Card Payment Amount' : 'Cash Payment Amount'}
+                </span>
                 <span className="tabular-nums">{formatINR(receipt.amountPaidInr)}</span>
               </div>
             </div>

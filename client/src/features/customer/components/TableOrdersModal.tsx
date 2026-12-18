@@ -1,9 +1,15 @@
-import { Check, ChefHat, Clock, Wifi, WifiOff, XCircle } from 'lucide-react';
+import { useState } from 'react';
+import { Check, ChefHat, Clock, CreditCard, Wifi, WifiOff, XCircle } from 'lucide-react';
 import { Badge } from '../../../components/ui/Badge';
+import { Button } from '../../../components/ui/Button';
 import { EmptyState } from '../../../components/ui/Feedback';
 import { Modal } from '../../../components/ui/Modal';
 import { formatDateTime, formatINR } from '../../../lib/format';
 import type { BoundSession, SessionOrdersData } from '../types';
+import {
+  StripeTestCardForm,
+  type VerifiedStripePaymentResult,
+} from './StripeTestCardForm';
 
 const TRACKER_STEPS = [
   { status: 'PENDING_CONFIRMATION', label: 'Order Received' },
@@ -23,13 +29,40 @@ export function TableOrdersModal({
   boundSession,
   sessionOrders,
   socketConnected = false,
+  stripeEnabled = false,
+  stripePublishableKey = null,
+  onCreateBillSettleIntent,
+  onStripeBillVerified,
+  onStripePaymentFailed,
 }: {
   open: boolean;
   onClose: () => void;
   boundSession: BoundSession | null;
   sessionOrders: SessionOrdersData | null;
   socketConnected?: boolean;
+  stripeEnabled?: boolean;
+  stripePublishableKey?: string | null;
+  onCreateBillSettleIntent?: (billId: string) => Promise<{
+    paymentIntentId: string;
+    clientSecret: string | null;
+  }>;
+  onStripeBillVerified?: (result: VerifiedStripePaymentResult) => Promise<void>;
+  onStripePaymentFailed?: (message: string) => void;
 }) {
+  const [showBillCardForm, setShowBillCardForm] = useState(false);
+
+  const remainingBalance = sessionOrders?.bill
+    ? Math.max(0, Number((sessionOrders.bill.totalAmount - sessionOrders.bill.paidAmount).toFixed(2)))
+    : 0;
+  const canPayBillByCard = Boolean(
+    stripeEnabled &&
+      stripePublishableKey &&
+      stripePublishableKey.startsWith('pk_test_') &&
+      sessionOrders?.bill &&
+      remainingBalance > 0 &&
+      onCreateBillSettleIntent &&
+      onStripeBillVerified,
+  );
   return (
     <Modal
       open={open}
@@ -156,12 +189,16 @@ export function TableOrdersModal({
 
                 {ord.payments[0] && (
                   <div className="mt-2.5 flex items-center justify-between border-t border-champagne pt-2 text-xs">
-                    <span className="text-walnut">Cash Payment</span>
+                    <span className="text-walnut">
+                      {ord.payments[0].method === 'CARD'
+                        ? `Card${ord.payments[0].cardLast4 ? ` (${ord.payments[0].cardBrand ?? 'CARD'} •••• ${ord.payments[0].cardLast4})` : ' (Stripe Test)'}`
+                        : 'Cash Payment'}
+                    </span>
                     <Badge
                       tone={
                         ord.payments[0].status === 'PAID'
                           ? 'sage'
-                          : ord.payments[0].status === 'VOIDED'
+                          : ord.payments[0].status === 'VOIDED' || ord.payments[0].status === 'FAILED'
                             ? 'burgundy'
                             : 'amber'
                       }
@@ -193,18 +230,59 @@ export function TableOrdersModal({
                 </div>
               </div>
               <div className="mt-2 flex justify-between border-t border-champagne pt-2 font-serif text-lg font-semibold text-espresso">
-                <span>Total Cash Bill</span>
+                <span>Total Table Bill</span>
                 <span className="tabular-nums">{formatINR(sessionOrders.bill.totalAmount)}</span>
               </div>
               <div className="mt-1 flex justify-between text-xs text-walnut">
-                <span>Cash Paid</span>
+                <span>Amount Paid</span>
                 <span className="tabular-nums">{formatINR(sessionOrders.bill.paidAmount)}</span>
               </div>
+
+              {canPayBillByCard && (
+                <div className="mt-3 border-t border-champagne pt-3">
+                  {!showBillCardForm ? (
+                    <Button
+                      size="sm"
+                      variant="gold"
+                      className="w-full"
+                      onClick={() => setShowBillCardForm(true)}
+                    >
+                      <CreditCard className="h-3.5 w-3.5" />
+                      <span>Pay Remaining {formatINR(remainingBalance)} by Card (Test)</span>
+                    </Button>
+                  ) : (
+                    stripePublishableKey &&
+                    onCreateBillSettleIntent &&
+                    onStripeBillVerified && (
+                      <div className="space-y-2">
+                        <StripeTestCardForm
+                          publishableKey={stripePublishableKey}
+                          amountInr={remainingBalance}
+                          buttonLabel="Pay Remaining Bill"
+                          onCreateIntent={() => onCreateBillSettleIntent(sessionOrders.bill!.id)}
+                          onVerifiedSuccess={async (res) => {
+                            setShowBillCardForm(false);
+                            await onStripeBillVerified(res);
+                          }}
+                          onPaymentFailed={onStripePaymentFailed}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowBillCardForm(false)}
+                          className="w-full text-center text-[11px] font-semibold text-walnut hover:text-espresso"
+                        >
+                          Cancel Card Entry & Keep Cash Option
+                        </button>
+                      </div>
+                    )
+                  )}
+                </div>
+              )}
             </div>
           )}
 
           <p className="text-center text-[11px] text-walnut">
-            Pay cash at the restaurant counter or with your waiter when settling your bill.
+            Pay cash at the restaurant counter/table or settle via Stripe Test Card above.
           </p>
         </div>
       )}

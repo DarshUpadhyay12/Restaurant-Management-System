@@ -37,6 +37,11 @@ export function createApp() {
     }),
   );
 
+  // Preserve exact raw bytes for Stripe webhook signature verification before JSON parsing
+  app.use(
+    '/api/v1/payments/stripe/webhook',
+    express.raw({ type: 'application/json', limit: '256kb' }),
+  );
   app.use(express.json({ limit: '100kb' }));
   app.use(cookieParser());
   app.use(
