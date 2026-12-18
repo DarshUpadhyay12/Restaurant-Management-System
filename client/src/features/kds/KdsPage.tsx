@@ -408,11 +408,11 @@ export function KdsPage() {
             </Link>
             <div className="flex items-center gap-3">
               <BrandLogo size="sm" />
-              <div>
+              <div className="flex flex-col justify-center">
                 <h1 className="font-serif text-xl font-semibold leading-none text-ivory">
                   FoodForest · Kitchen Display
                 </h1>
-                <p className="mt-0.5 text-[11px] text-champagne/80">
+                <p className="mt-1 text-[11px] text-champagne/80">
                   Live station routing & preparation queue
                 </p>
               </div>

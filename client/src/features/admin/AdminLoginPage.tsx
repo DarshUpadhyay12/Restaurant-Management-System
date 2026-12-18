@@ -48,13 +48,13 @@ export function AdminLoginPage() {
           <span className="inline-block rounded-full border border-antique-gold/50 px-3.5 py-1 text-xs font-semibold uppercase tracking-[0.2em] text-gold-champagne">
             Hospitality Command
           </span>
-          <div className="mt-6 flex items-center gap-4">
+          <div className="mt-7 flex items-center gap-5">
             <BrandLogo size="xl" />
-            <div>
-              <h1 className="font-serif text-5xl font-semibold leading-tight text-ivory">
+            <div className="flex flex-col justify-center">
+              <h1 className="font-serif text-[2.75rem] font-semibold leading-[1.05] tracking-tight text-ivory">
                 FoodForest
               </h1>
-              <p className="mt-1 text-xs uppercase tracking-[0.2em] text-gold-champagne">
+              <p className="mt-1.5 text-xs font-medium uppercase tracking-[0.24em] text-gold-champagne">
                 Management Suite
               </p>
             </div>
@@ -89,13 +89,13 @@ export function AdminLoginPage() {
           transition={{ duration: 0.3 }}
           className="w-full max-w-md rounded-2xl border border-champagne bg-cream/70 p-8 shadow-editorial"
         >
-          <div className="mb-5 flex items-center gap-3 border-b border-champagne pb-4 lg:hidden">
-            <BrandLogo size="md" />
-            <div>
-              <p className="font-serif text-lg font-semibold leading-tight text-espresso">
+          <div className="mb-6 flex items-center gap-3.5 border-b border-champagne pb-5">
+            <BrandLogo size="lg" />
+            <div className="flex flex-col justify-center">
+              <p className="font-serif text-2xl font-semibold leading-none tracking-tight text-espresso">
                 FoodForest
               </p>
-              <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-gold-text">
+              <p className="mt-1.5 text-[11px] font-semibold uppercase tracking-[0.2em] text-gold-text">
                 Management Suite
               </p>
             </div>

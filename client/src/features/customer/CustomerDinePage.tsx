@@ -507,11 +507,11 @@ export function CustomerDinePage() {
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
           <div className="flex min-w-0 items-center gap-3">
             <BrandLogo size="md" />
-            <div className="min-w-0">
-              <span className="block truncate font-serif text-lg font-semibold tracking-tight text-espresso sm:text-xl">
+            <div className="flex min-w-0 flex-col justify-center">
+              <span className="block truncate font-serif text-lg font-semibold leading-none tracking-tight text-espresso sm:text-xl">
                 {boundSession?.restaurant.name ?? menu?.restaurant.name ?? 'FoodForest'}
               </span>
-              <p className="truncate text-[11px] font-medium uppercase tracking-[0.14em] text-gold-text">
+              <p className="mt-1 truncate text-[11px] font-medium uppercase tracking-[0.14em] text-gold-text">
                 {boundSession
                   ? `${boundSession.table.label} · Cash Only · INR ₹`
                   : 'Table QR Dining · Cash Only · INR ₹'}

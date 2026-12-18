@@ -10,7 +10,6 @@ import {
   Plus,
   Printer,
   QrCode,
-  RefreshCw,
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
@@ -189,27 +188,18 @@ export function AdminQrTablesPage() {
     }
   };
 
-  const handleGenerateOrRegenerateQr = async (
-    table: RestaurantTableRow,
-    mode: 'generate' | 'regenerate',
-  ) => {
+  const handleGeneratePermanentQr = async (table: RestaurantTableRow) => {
     setBusyKey(`qr:${table.id}`);
     try {
-      await apiRequest(`/api/v1/admin/tables/${table.id}/qr/${mode}`, {
+      await apiRequest(`/api/v1/admin/tables/${table.id}/qr/generate`, {
         method: 'POST',
         auth: true,
         body: JSON.stringify({}),
       });
       notify({
         type: 'success',
-        title:
-          mode === 'regenerate'
-            ? `QR regenerated for ${table.label}`
-            : `QR generated for ${table.label}`,
-        description:
-          mode === 'regenerate'
-            ? 'Previous QR code has been permanently invalidated.'
-            : 'Unique cryptographic table QR is now active.',
+        title: `Permanent QR active for ${table.label}`,
+        description: 'Unique FoodForest cryptographic table QR is active and preserved.',
       });
       await loadData();
     } catch (err) {
@@ -224,12 +214,19 @@ export function AdminQrTablesPage() {
   };
 
   const handleRevokeQr = async (table: RestaurantTableRow) => {
+    const confirmed = window.confirm(
+      `Security confirmation: revoke the permanent QR for ${table.label}?\n\nUse this only for exceptional security situations (e.g., compromised or stolen table card). Printed cards for this table will stop working immediately.`,
+    );
+    if (!confirmed) {
+      return;
+    }
+
     setBusyKey(`revoke:${table.id}`);
     try {
       await apiRequest(`/api/v1/admin/tables/${table.id}/qr/revoke`, {
         method: 'POST',
         auth: true,
-        body: JSON.stringify({ reason: 'Revoked from Admin QR & Tables dashboard' }),
+        body: JSON.stringify({ reason: 'Exceptional security revocation from Admin QR & Tables dashboard' }),
       });
       notify({
         type: 'success',
@@ -558,6 +555,11 @@ export function AdminQrTablesPage() {
                           <p className="mt-2 font-serif text-sm font-semibold text-espresso">
                             {overview.restaurant.name} · {table.label}
                           </p>
+                          {isDisabled && (
+                            <p className="mt-1 text-[11px] font-medium text-burgundy">
+                              Table disabled — permanent QR token preserved
+                            </p>
+                          )}
                         </>
                       ) : (
                         <div className="flex h-44 w-full flex-col items-center justify-center rounded-xl border border-dashed border-champagne bg-cream/60 p-4 text-center">
@@ -567,8 +569,8 @@ export function AdminQrTablesPage() {
                           </p>
                           <p className="mt-1 text-[11px] text-walnut">
                             {isDisabled
-                              ? 'Enable this table to issue a new QR code.'
-                              : 'Generate a fresh QR code to resume table scanning.'}
+                              ? 'Enable this table to resume using or issuing its permanent QR code.'
+                              : 'Issue a permanent QR code only if this table card needs replacement after revocation.'}
                           </p>
                         </div>
                       )}
@@ -609,21 +611,16 @@ export function AdminQrTablesPage() {
                     )}
 
                     <div className="flex flex-wrap gap-2">
-                      {!isDisabled && (
+                      {!isDisabled && !hasActiveQr && (
                         <Button
                           size="sm"
-                          variant={hasActiveQr ? 'ghost' : 'primary'}
+                          variant="primary"
                           className="flex-1"
-                          onClick={() =>
-                            void handleGenerateOrRegenerateQr(
-                              table,
-                              hasActiveQr ? 'regenerate' : 'generate',
-                            )
-                          }
+                          onClick={() => void handleGeneratePermanentQr(table)}
                           isLoading={busyKey === `qr:${table.id}`}
                         >
-                          <RefreshCw className="h-3.5 w-3.5" />
-                          <span>{hasActiveQr ? 'Regenerate QR' : 'Generate QR'}</span>
+                          <QrCode className="h-3.5 w-3.5" />
+                          <span>Issue Permanent QR</span>
                         </Button>
                       )}
 
@@ -631,11 +628,13 @@ export function AdminQrTablesPage() {
                         <Button
                           size="sm"
                           variant="ghost"
+                          className="w-full"
+                          title="Exceptional security action: permanently revoke this table QR"
                           onClick={() => void handleRevokeQr(table)}
                           isLoading={busyKey === `revoke:${table.id}`}
                         >
                           <Ban className="h-3.5 w-3.5 text-burgundy" />
-                          <span className="text-burgundy">Revoke</span>
+                          <span className="text-burgundy">Revoke (Security Only)</span>
                         </Button>
                       )}
                     </div>

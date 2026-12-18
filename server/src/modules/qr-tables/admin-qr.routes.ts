@@ -254,12 +254,23 @@ adminQrTablesRouter.patch(
         nextTable.status === TableStatus.OUT_OF_SERVICE || nextTable.isSelectable === false;
 
       if (isDisabled) {
-        await revokeTableQrCodesTx(tx, {
-          restaurantId,
-          tableId: nextTable.id,
-          userId,
-          reason: 'Table disabled or taken out of service',
+        // Keep the table's permanent QR token intact; only deactivate live guest sessions while out of service.
+        const openSessions = await tx.tableSession.findMany({
+          where: {
+            tableId: nextTable.id,
+            status: { in: [TableSessionStatus.ACTIVE, TableSessionStatus.BILL_REQUESTED] },
+          },
+          select: { id: true },
         });
+        if (openSessions.length > 0) {
+          await tx.guestSession.updateMany({
+            where: {
+              tableSessionId: { in: openSessions.map((s) => s.id) },
+              isActive: true,
+            },
+            data: { isActive: false },
+          });
+        }
       }
 
       await recordAuditLog(
@@ -306,16 +317,12 @@ adminQrTablesRouter.post(
       );
     }
 
-    const existingActive = await prisma.tableQrCode.findFirst({
-      where: { tableId: table.id, status: QrCodeStatus.ACTIVE },
-    });
-
     const issued = await prisma.$transaction((tx) =>
       issueTableQrCodeTx(tx, {
         restaurantId,
         tableId: table.id,
         userId,
-        action: existingActive ? 'QR_REGENERATED' : 'QR_GENERATED',
+        action: 'QR_GENERATED',
         reason: (req.body as z.infer<typeof qrReasonSchema>).reason,
       }),
     );
@@ -329,7 +336,7 @@ adminQrTablesRouter.post(
         tableId: table.id,
         status: issued.qrRecord.status,
         totalScans: issued.qrRecord.totalScans,
-        lastScannedAt: null,
+        lastScannedAt: issued.qrRecord.lastScannedAt?.toISOString() ?? null,
         revokedAt: null,
         createdAt: issued.qrRecord.createdAt.toISOString(),
         ...rendered,
@@ -342,52 +349,12 @@ adminQrTablesRouter.post(
   '/tables/:id/qr/regenerate',
   requireRoles(UserRole.ADMIN, UserRole.MANAGER),
   validate({ params: uuidParamSchema, body: qrReasonSchema }),
-  asyncHandler(async (req, res) => {
-    const restaurantId = req.staff!.restaurantId;
-    const userId = req.staff!.id;
-    const tableId = String(req.params.id);
-
-    const table = await prisma.table.findFirst({
-      where: { id: tableId, restaurantId, deletedAt: null },
-    });
-
-    if (!table) {
-      throw new AppError(404, 'TABLE_NOT_FOUND', 'Table not found');
-    }
-
-    if (table.status === TableStatus.OUT_OF_SERVICE || !table.isSelectable) {
-      throw new AppError(
-        409,
-        'TABLE_DISABLED',
-        'Enable this table before regenerating its QR code.',
-      );
-    }
-
-    const issued = await prisma.$transaction((tx) =>
-      issueTableQrCodeTx(tx, {
-        restaurantId,
-        tableId: table.id,
-        userId,
-        action: 'QR_REGENERATED',
-        reason: (req.body as z.infer<typeof qrReasonSchema>).reason ?? 'Manual admin regeneration',
-      }),
+  asyncHandler(async () => {
+    throw new AppError(
+      410,
+      'QR_PERMANENT_NO_REGENERATE',
+      'Table QR codes are permanent and cannot be regenerated. Use security revocation only if a code is compromised.',
     );
-
-    const rendered = await renderQrAssets(issued.rawToken);
-
-    res.status(200).json({
-      success: true,
-      data: {
-        id: issued.qrRecord.id,
-        tableId: table.id,
-        status: issued.qrRecord.status,
-        totalScans: 0,
-        lastScannedAt: null,
-        revokedAt: null,
-        createdAt: issued.qrRecord.createdAt.toISOString(),
-        ...rendered,
-      },
-    });
   }),
 );
 

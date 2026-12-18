@@ -97,11 +97,11 @@ export function AdminLayout() {
           {!collapsed ? (
             <div className="flex min-w-0 items-center gap-3">
               <BrandLogo size="md" />
-              <div className="min-w-0">
-                <span className="block truncate font-serif text-lg font-semibold leading-tight tracking-tight text-ivory">
+              <div className="flex min-w-0 flex-col justify-center">
+                <span className="block truncate font-serif text-lg font-semibold leading-none tracking-tight text-ivory">
                   FoodForest
                 </span>
-                <span className="block truncate text-[10px] uppercase tracking-[0.16em] text-gold-champagne">
+                <span className="mt-1 block truncate text-[10px] font-medium uppercase tracking-[0.18em] text-gold-champagne">
                   Management Suite
                 </span>
               </div>
@@ -173,11 +173,11 @@ export function AdminLayout() {
             <div className="flex h-16 items-center justify-between border-b border-walnut/50 px-4">
               <div className="flex min-w-0 items-center gap-3">
                 <BrandLogo size="md" />
-                <div className="min-w-0">
-                  <span className="block truncate font-serif text-lg font-semibold leading-tight text-ivory">
+                <div className="flex min-w-0 flex-col justify-center">
+                  <span className="block truncate font-serif text-lg font-semibold leading-none tracking-tight text-ivory">
                     FoodForest
                   </span>
-                  <span className="block truncate text-[10px] uppercase tracking-[0.16em] text-gold-champagne">
+                  <span className="mt-1 block truncate text-[10px] font-medium uppercase tracking-[0.18em] text-gold-champagne">
                     Management Suite
                   </span>
                 </div>

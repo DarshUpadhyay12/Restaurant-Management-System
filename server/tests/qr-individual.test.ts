@@ -1,5 +1,7 @@
 import JSZip from 'jszip';
+import jsQR from 'jsqr';
 import request from 'supertest';
+import sharp from 'sharp';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Currency, Prisma, QrCodeStatus, TableStatus, UserRole } from '@prisma/client';
 
@@ -26,6 +28,7 @@ const mockTx = {
   },
   tableQrCode: {
     findUnique: vi.fn(),
+    findFirst: vi.fn(),
     findMany: vi.fn(),
     create: vi.fn(),
     update: vi.fn(),
@@ -149,7 +152,7 @@ describe('Individual Table QR Security, Lifecycle & Admin Bulk Exports', () => {
       isSelectable: true,
       createdAt: new Date(),
     });
-    mockTx.tableQrCode.updateMany.mockResolvedValueOnce({ count: 0 });
+    mockTx.tableQrCode.findFirst.mockResolvedValueOnce(null);
     mockTx.tableQrCode.create.mockImplementationOnce(async ({ data }) => ({
       id: 'qr-new-1',
       ...data,
@@ -174,10 +177,24 @@ describe('Individual Table QR Security, Lifecycle & Admin Bulk Exports', () => {
     );
   });
 
-  it('regenerates table QR, revokes previous token, and rejects old QR scan', async () => {
+  it('preserves existing permanent QR on generate, blocks regenerate, and allows security revoke', async () => {
     const adminToken = mockAdminAuth();
-    const oldToken = generateTableQrToken();
+    const existingToken = generateTableQrToken();
+    const encryptedExisting = encryptQrToken(existingToken, {
+      restaurantId: RESTAURANT_ID,
+      tableId: TABLE_1_ID,
+    });
 
+    // 1. Endpoint /qr/regenerate must reject rotation with 410
+    const regenRes = await request(app)
+      .post(`/api/v1/admin/tables/${TABLE_1_ID}/qr/regenerate`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ reason: 'Should be disabled' });
+
+    expect(regenRes.status).toBe(410);
+    expect(regenRes.body.error.code).toBe('QR_PERMANENT_NO_REGENERATE');
+
+    // 2. Endpoint /qr/generate returns the exact existing permanent QR without creating or revoking
     mockPrisma.table.findFirst.mockResolvedValueOnce({
       id: TABLE_1_ID,
       restaurantId: RESTAURANT_ID,
@@ -186,37 +203,64 @@ describe('Individual Table QR Security, Lifecycle & Admin Bulk Exports', () => {
       isSelectable: true,
       deletedAt: null,
     });
-    mockTx.tableQrCode.updateMany.mockResolvedValueOnce({ count: 1 });
-    mockTx.tableQrCode.create.mockImplementationOnce(async ({ data }) => ({
-      id: 'qr-rotated-2',
-      ...data,
-      totalScans: 0,
-      createdAt: new Date(),
-    }));
+    mockTx.tableQrCode.findFirst.mockResolvedValueOnce({
+      id: 'qr-permanent-1',
+      restaurantId: RESTAURANT_ID,
+      tableId: TABLE_1_ID,
+      tokenHash: hashToken(existingToken),
+      tokenEncrypted: encryptedExisting,
+      status: QrCodeStatus.ACTIVE,
+      totalScans: 14,
+      lastScannedAt: new Date('2026-12-18T08:00:00Z'),
+      createdAt: new Date('2026-12-14T08:00:00Z'),
+    });
 
-    const regenRes = await request(app)
-      .post(`/api/v1/admin/tables/${TABLE_1_ID}/qr/regenerate`)
+    const genExistingRes = await request(app)
+      .post(`/api/v1/admin/tables/${TABLE_1_ID}/qr/generate`)
       .set('Authorization', `Bearer ${adminToken}`)
-      .send({ reason: 'Table card replaced' });
+      .send({});
 
-    expect(regenRes.status).toBe(200);
-    expect(regenRes.body.data.status).toBe(QrCodeStatus.ACTIVE);
-    expect(regenRes.body.data.customerUrl).not.toContain(oldToken);
+    expect(genExistingRes.status).toBe(200);
+    expect(genExistingRes.body.data.id).toBe('qr-permanent-1');
+    expect(genExistingRes.body.data.customerUrl).toContain(existingToken);
+    expect(genExistingRes.body.data.totalScans).toBe(14);
+    expect(mockTx.tableQrCode.create).not.toHaveBeenCalled();
+    expect(mockTx.tableQrCode.updateMany).not.toHaveBeenCalled();
 
-    // Old token must fail validation with 410 QR_REVOKED
+    // 3. Exceptional security revoke invalidates token; validation then rejects with 410 QR_REVOKED
+    mockPrisma.table.findFirst.mockResolvedValueOnce({
+      id: TABLE_1_ID,
+      restaurantId: RESTAURANT_ID,
+      label: 'Table 1',
+      status: TableStatus.AVAILABLE,
+      isSelectable: true,
+      deletedAt: null,
+    });
+    mockTx.tableQrCode.findMany.mockResolvedValueOnce([{ id: 'qr-permanent-1' }]);
+    mockTx.tableQrCode.updateMany.mockResolvedValueOnce({ count: 1 });
+    mockTx.tableSession.findMany.mockResolvedValueOnce([]);
+
+    const revokeRes = await request(app)
+      .post(`/api/v1/admin/tables/${TABLE_1_ID}/qr/revoke`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ reason: 'Physical table card compromised' });
+
+    expect(revokeRes.status).toBe(200);
+    expect(revokeRes.body.data.revokedCount).toBe(1);
+
     mockPrisma.tableQrCode.findUnique.mockResolvedValueOnce({
-      id: 'qr-old-1',
+      id: 'qr-permanent-1',
       status: QrCodeStatus.REVOKED,
       restaurant: { isActive: true },
       table: { status: TableStatus.AVAILABLE, deletedAt: null, isSelectable: true },
     });
 
-    const scanOldRes = await request(app).get(`/api/v1/qr/validate/${oldToken}`);
-    expect(scanOldRes.status).toBe(410);
-    expect(scanOldRes.body.error.code).toBe('QR_REVOKED');
+    const scanRevokedRes = await request(app).get(`/api/v1/qr/validate/${existingToken}`);
+    expect(scanRevokedRes.status).toBe(410);
+    expect(scanRevokedRes.body.error.code).toBe('QR_REVOKED');
   });
 
-  it('invalidates active QR and blocks guest sessions when table is disabled', async () => {
+  it('preserves permanent QR token while blocking guest sessions when table is disabled', async () => {
     const adminToken = mockAdminAuth();
     mockPrisma.table.findFirst.mockResolvedValueOnce({
       id: TABLE_1_ID,
@@ -237,8 +281,6 @@ describe('Individual Table QR Security, Lifecycle & Admin Bulk Exports', () => {
       status: TableStatus.OUT_OF_SERVICE,
       isSelectable: false,
     });
-    mockTx.tableQrCode.findMany.mockResolvedValueOnce([{ id: 'qr-1' }]);
-    mockTx.tableQrCode.updateMany.mockResolvedValueOnce({ count: 1 });
     mockTx.tableSession.findMany.mockResolvedValueOnce([{ id: 'ts-1' }]);
     mockTx.guestSession.updateMany.mockResolvedValueOnce({ count: 1 });
 
@@ -248,7 +290,8 @@ describe('Individual Table QR Security, Lifecycle & Admin Bulk Exports', () => {
       .send({ status: TableStatus.OUT_OF_SERVICE, isSelectable: false });
 
     expect(disableRes.status).toBe(200);
-    expect(mockTx.tableQrCode.updateMany).toHaveBeenCalled();
+    expect(mockTx.tableQrCode.updateMany).not.toHaveBeenCalled();
+    expect(mockTx.guestSession.updateMany).toHaveBeenCalled();
 
     // Guest session middleware rejects orders/session access if table is OUT_OF_SERVICE
     const guestJwt = signGuestSessionToken(
@@ -374,8 +417,10 @@ describe('Individual Table QR Security, Lifecycle & Admin Bulk Exports', () => {
     expect(svgRes.headers['content-type']).toContain('image/svg+xml');
     const svgBody = Buffer.isBuffer(svgRes.body) ? svgRes.body.toString('utf8') : svgRes.text;
     expect(svgBody).toContain('<svg');
+    expect(svgBody).toContain('data:image/jpeg;base64,');
+    expect(svgBody).toContain('fill="#FFFFFF"');
 
-    // Single PNG download
+    // Single PNG download + cryptographic Level H camera decodability check with centered FoodForest logo
     mockPrisma.table.findFirst.mockResolvedValueOnce({
       id: TABLE_1_ID,
       label: 'Table 1',
@@ -389,9 +434,33 @@ describe('Individual Table QR Security, Lifecycle & Admin Bulk Exports', () => {
     expect(Buffer.isBuffer(pngRes.body)).toBe(true);
     expect((pngRes.body as Buffer).subarray(0, 4).toString('hex')).toBe('89504e47');
 
+    const rawPng = await sharp(pngRes.body as Buffer)
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const decodedPng = jsQR(
+      new Uint8ClampedArray(rawPng.data),
+      rawPng.info.width,
+      rawPng.info.height,
+    );
+    expect(decodedPng?.data).toContain(`/dine?t=${raw1}`);
+
+    // Bulk ZIP PNG must also decode cleanly with centered logo
+    const zipPngBytes = await zip.file('png/Table_1-qr.png')!.async('nodebuffer');
+    const rawZipPng = await sharp(zipPngBytes)
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const decodedZipPng = jsQR(
+      new Uint8ClampedArray(rawZipPng.data),
+      rawZipPng.info.width,
+      rawZipPng.info.height,
+    );
+    expect(decodedZipPng?.data).toContain(`/dine?t=${raw1}`);
+
     // Print sheet payload
     mockPrisma.restaurant.findUnique.mockResolvedValueOnce({
-      name: 'Spice Garden Bistro',
+      name: 'FoodForest',
       address: 'MG Road',
       phone: '+91 90000 00000',
     });
@@ -409,9 +478,10 @@ describe('Individual Table QR Security, Lifecycle & Admin Bulk Exports', () => {
       .get('/api/v1/admin/qr/print-sheet')
       .set('Authorization', `Bearer ${adminToken}`);
     expect(sheetRes.status).toBe(200);
-    expect(sheetRes.body.data.restaurant.name).toBe('Spice Garden Bistro');
+    expect(sheetRes.body.data.restaurant.name).toBe('FoodForest');
     expect(sheetRes.body.data.cards).toHaveLength(1);
     expect(sheetRes.body.data.cards[0].label).toBe('Table 1');
     expect(sheetRes.body.data.cards[0].qrSvg).toContain('<svg');
+    expect(sheetRes.body.data.cards[0].qrSvg).toContain('data:image/jpeg;base64,');
   });
 });
