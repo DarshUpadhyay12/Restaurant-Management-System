@@ -61,7 +61,7 @@ export function AdminLoginPage() {
           </div>
           <p className="mt-5 max-w-md text-base leading-relaxed text-champagne/85">
             Curated culinary operations, individual per-table QR ordering, and transparent cash
-            settlement—designed with editorial precision.
+            &amp; card settlement—designed with editorial precision.
           </p>
         </div>
 
@@ -72,7 +72,7 @@ export function AdminLoginPage() {
           </div>
           <div>
             <p className="font-serif text-2xl font-semibold text-gold-champagne">INR ₹</p>
-            <p className="mt-1 text-xs text-champagne/75">Cash Settlement Ledger</p>
+            <p className="mt-1 text-xs text-champagne/75">Cash &amp; Card Ledger</p>
           </div>
           <div>
             <p className="font-serif text-2xl font-semibold text-gold-champagne">RBAC</p>
@@ -105,7 +105,7 @@ export function AdminLoginPage() {
           </p>
           <h2 className="mt-2 font-serif text-3xl font-semibold text-espresso">Sign In</h2>
           <p className="mt-1 text-sm text-walnut">
-            Use your restaurant staff credentials to manage menus, tables, and cash bills.
+            Use your restaurant staff credentials to manage menus, tables, orders, and bills.
           </p>
 
           {error && (

@@ -434,7 +434,7 @@ export function AdminQrTablesPage() {
               </div>
               <div>
                 <p className="text-[11px] uppercase tracking-wider text-walnut">Payment Mode</p>
-                <p className="mt-1 font-serif text-lg font-semibold text-espresso">Cash Only (₹)</p>
+                <p className="mt-1 font-serif text-lg font-semibold text-espresso">Cash &amp; Card (₹)</p>
               </div>
             </div>
 
@@ -893,7 +893,7 @@ function PrintableQrCard({
         {card.label}
       </p>
       <p className="mt-0.5 text-xs text-walnut">
-        {card.zone} · Scan to Order · Cash Payment (INR ₹)
+        {card.zone} · Scan to Order · Cash &amp; Card (INR ₹)
       </p>
     </div>
   );

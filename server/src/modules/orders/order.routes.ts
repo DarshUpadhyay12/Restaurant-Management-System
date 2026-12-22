@@ -1,6 +1,10 @@
 import { Router } from 'express';
 import { OrderStatus, UserRole } from '@prisma/client';
-import { authenticateGuest, authenticateStaff } from '../../middleware/auth.middleware.js';
+import {
+  authenticateGuest,
+  authenticateGuestAllowClosed,
+  authenticateStaff,
+} from '../../middleware/auth.middleware.js';
 import { asyncHandler } from '../../middleware/error.middleware.js';
 import { requireRoles } from '../../middleware/rbac.middleware.js';
 import { validate } from '../../middleware/validate.middleware.js';
@@ -48,7 +52,7 @@ customerOrdersRouter.post(
 
 customerOrdersRouter.get(
   '/my-session',
-  authenticateGuest,
+  authenticateGuestAllowClosed,
   asyncHandler(async (req, res) => {
     const data = await getGuestSessionOrders(req.guestSession!.tableSessionId);
     res.status(200).json({ success: true, data });

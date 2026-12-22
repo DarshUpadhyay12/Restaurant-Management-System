@@ -122,13 +122,8 @@ export function initSocketServer(httpServer: HttpServer): Server {
         },
       });
 
-      if (
-        !guestSession ||
-        !guestSession.isActive ||
-        guestSession.expiresAt < new Date() ||
-        guestSession.tableSession.status === 'CLOSED'
-      ) {
-        next(new Error('UNAUTHORIZED: Guest session expired or closed'));
+      if (!guestSession || guestSession.expiresAt < new Date()) {
+        next(new Error('UNAUTHORIZED: Guest session expired'));
         return;
       }
 

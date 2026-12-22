@@ -177,7 +177,7 @@ export function AdminOrdersPage() {
       notify({
         type: 'success',
         title: `Order ${cancelTarget.orderNumber} cancelled`,
-        description: 'Inventory restored and unpaid cash bill adjusted.',
+        description: 'Inventory restored and unpaid bill adjusted.',
       });
       setCancelTarget(null);
       setCancelReason('');

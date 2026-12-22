@@ -77,13 +77,13 @@ export function AdminOverviewPage() {
 
   const kpiCards = [
     {
-      label: "Today's Paid Cash",
+      label: "Today's Paid Revenue",
       value: formatINR(data.kpis.todayRevenueInr),
       sub: `${data.kpis.todayPaidCount} settled receipts today`,
       icon: IndianRupee,
     },
     {
-      label: 'Pending Cash Bills',
+      label: 'Pending Bills',
       value: String(data.kpis.pendingCashCount),
       sub: `${formatINR(data.kpis.pendingCashAmountInr)} awaiting collection`,
       icon: Clock,
@@ -176,7 +176,7 @@ export function AdminOverviewPage() {
           <div>
             <h2 className="font-serif text-xl font-semibold text-espresso">Quick Operations</h2>
             <p className="mt-1 text-sm text-walnut">
-              Manage your 10 uploaded food photos, INR pricing, tables, and pending cash collections.
+              Manage your menu items, INR pricing, tables, and cash &amp; card collections.
             </p>
             <div className="mt-5 space-y-3">
               <Link
@@ -190,7 +190,7 @@ export function AdminOverviewPage() {
                 to="/admin/payments"
                 className="flex items-center justify-between rounded-xl border border-champagne bg-ivory px-4 py-3 text-sm font-semibold text-espresso transition-colors hover:bg-champagne/50"
               >
-                <span>Verify Pending Cash Bills</span>
+                <span>Manage Cash &amp; Card Payments</span>
                 <Badge tone="amber">{data.kpis.pendingCashCount}</Badge>
               </Link>
               <Link
@@ -227,8 +227,8 @@ export function AdminOverviewPage() {
           <div className="p-6">
             <EmptyState
               icon={<IndianRupee className="h-5 w-5" />}
-              title="No cash transactions yet"
-              description="Pending and settled cash payments appear here as soon as orders are placed."
+              title="No payment transactions yet"
+              description="Pending and settled cash & card payments appear here as soon as orders are placed."
             />
           </div>
         ) : (

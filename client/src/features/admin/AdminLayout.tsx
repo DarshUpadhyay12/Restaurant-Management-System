@@ -246,7 +246,7 @@ export function AdminLayout() {
 
           <div className="flex items-center gap-3">
             <span className="hidden rounded-full border border-champagne bg-cream px-3 py-1 text-xs font-semibold text-walnut sm:inline-flex">
-              INR (₹) · Cash Only
+              INR (₹) · Cash &amp; Card
             </span>
             <Link
               to="/kds"

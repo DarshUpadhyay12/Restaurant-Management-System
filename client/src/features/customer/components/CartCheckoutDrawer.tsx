@@ -291,7 +291,7 @@ export function CartCheckoutDrawer({
                   ))}
                 </>
               ) : (
-                /* Step 2: Checkout Review & Cash-Only Policy */
+                /* Step 2: Checkout Review & Cash / Card Payment */
                 <div className="space-y-4">
                   <div className="rounded-2xl border border-champagne bg-cream/70 p-4">
                     <p className="text-xs font-semibold uppercase tracking-wider text-gold-text">

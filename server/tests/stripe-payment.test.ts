@@ -122,6 +122,12 @@ const mockPrisma = {
   stripeWebhookEvent: {
     create: vi.fn(),
   },
+  order: {
+    findMany: vi.fn(),
+  },
+  bill: {
+    findFirst: vi.fn(),
+  },
 };
 
 vi.mock('../src/config/prisma.js', () => ({
@@ -700,6 +706,62 @@ describe('Stripe Test Mode Payments, Webhooks, Idempotency & Table Release', () 
     expect(verifyRes.body.data.receiptNumber).toBe('RCP-20261222-RACE1');
     expect(verifyRes.body.data.tableFreed).toBe(true);
     expect(verifyRes.body.data.alreadyProcessed).toBe(true);
+
+    // Closed sessions CAN still read their own live order tracker via /orders/my-session
+    mockPrisma.guestSession.findUnique.mockResolvedValueOnce(closedSessionRecord);
+    mockPrisma.order.findMany.mockResolvedValueOnce([
+      {
+        id: 'ord-webhook-first-1',
+        orderNumber: 'ORD-LIVE-1',
+        status: OrderStatus.PREPARING,
+        subtotal: new Prisma.Decimal('200.00'),
+        taxAmount: new Prisma.Decimal('10.00'),
+        totalAmount: new Prisma.Decimal('210.00'),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        table: { label: 'Patio 1', zone: 'Patio' },
+        items: [],
+        statusHistory: [],
+        payments: [
+          {
+            id: PAYMENT_ID,
+            status: PaymentStatus.PAID,
+            method: PaymentMethod.CARD,
+            provider: 'STRIPE_TEST',
+            stripePaymentIntentId: 'pi_test_webhook_first_1',
+            cardBrand: 'VISA',
+            cardLast4: '4242',
+            failureCode: null,
+            failureMessage: null,
+            currency: Currency.INR,
+            amount: new Prisma.Decimal('210.00'),
+            receiptNumber: 'RCP-20261222-RACE1',
+            paidAt: new Date(),
+          },
+        ],
+      },
+    ]);
+    mockPrisma.bill.findFirst.mockResolvedValueOnce({
+      id: BILL_ID,
+      invoiceNumber: 'INV-20261222-1',
+      status: BillStatus.PAID,
+      subtotal: new Prisma.Decimal('200.00'),
+      taxAmount: new Prisma.Decimal('10.00'),
+      serviceCharge: new Prisma.Decimal('0.00'),
+      discountAmount: new Prisma.Decimal('0.00'),
+      totalAmount: new Prisma.Decimal('210.00'),
+      paidAmount: new Prisma.Decimal('210.00'),
+      settledAt: new Date(),
+    });
+
+    const liveTrackRes = await request(app)
+      .get('/api/v1/orders/my-session')
+      .set('Cookie', [cookie]);
+
+    expect(liveTrackRes.status).toBe(200);
+    expect(liveTrackRes.body.data.orders).toHaveLength(1);
+    expect(liveTrackRes.body.data.orders[0].orderNumber).toBe('ORD-LIVE-1');
+    expect(liveTrackRes.body.data.bill.status).toBe(BillStatus.PAID);
 
     // Closed sessions must still be rejected on normal order placement
     mockPrisma.guestSession.findUnique.mockResolvedValueOnce(closedSessionRecord);

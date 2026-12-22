@@ -3,9 +3,11 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { motion, useReducedMotion } from 'framer-motion';
 import {
   AlertCircle,
+  ArrowLeft,
   Banknote,
   CheckCircle2,
   ChefHat,
+  CreditCard,
   QrCode,
   Search,
   ShoppingBag,
@@ -24,6 +26,7 @@ import {
   apiRequest,
   ApiRequestError,
   clearStoredGuestToken,
+  getStoredGuestToken,
   resolveApiUrl,
   setStoredGuestToken,
 } from '../../lib/api';
@@ -31,6 +34,7 @@ import { formatINR } from '../../lib/format';
 import { useRealtimeSocket } from '../../lib/socket';
 import { CartCheckoutDrawer } from './components/CartCheckoutDrawer';
 import { DishCustomizationSheet } from './components/DishCustomizationSheet';
+import { LiveOrderStatusView } from './components/LiveOrderStatusView';
 import type { VerifiedStripePaymentResult } from './components/StripeTestCardForm';
 import { TableOrdersModal } from './components/TableOrdersModal';
 import {
@@ -83,6 +87,8 @@ export function CustomerDinePage() {
 
   const [sessionOrders, setSessionOrders] = useState<SessionOrdersData | null>(null);
   const [ordersModalOpen, setOrdersModalOpen] = useState(false);
+  const [liveStatusMode, setLiveStatusMode] = useState(false);
+  const [sessionSettled, setSessionSettled] = useState(false);
   const [aiPreviewOpen, setAiPreviewOpen] = useState(false);
   const [stripeConfig, setStripeConfig] = useState<StripePublicConfig | null>(null);
   const [verifiedReceipt, setVerifiedReceipt] = useState<VerifiedStripePaymentResult | null>(null);
@@ -114,7 +120,7 @@ export function CustomerDinePage() {
 
   const { connected: customerSocketConnected } = useRealtimeSocket(
     '/customer',
-    Boolean(boundSession),
+    Boolean(boundSession || liveStatusMode),
     {
       'order:created': () => void refreshSessionOrders(),
       'order:status_updated': (payload) => {
@@ -148,7 +154,9 @@ export function CustomerDinePage() {
         }).catch((err) => {
           throw { source: 'qr' as const, err };
         })
-      : apiRequest<BoundSession>('/api/v1/qr/session').catch(() => null);
+      : apiRequest<BoundSession>('/api/v1/qr/session', {
+          preserveGuestToken: true,
+        }).catch(() => null);
 
     Promise.all([
       apiRequest<MenuResponse>('/api/v1/menu').catch((err) => {
@@ -157,7 +165,7 @@ export function CustomerDinePage() {
       resolveSessionPromise,
       apiRequest<StripePublicConfig>('/api/v1/payments/stripe/config').catch(() => null),
     ])
-      .then(([menuData, session, stripeCfg]) => {
+      .then(async ([menuData, session, stripeCfg]) => {
         if (!active) return;
         setMenu(menuData);
         setStripeConfig(stripeCfg);
@@ -166,12 +174,27 @@ export function CustomerDinePage() {
             setStoredGuestToken(session.guestToken);
           }
           setBoundSession(session);
+          setSessionSettled(false);
+          setLiveStatusMode(false);
           const saved = readSavedCart(`qrms_cart_${session.table.id}`);
           setCart(reconcileCartWithMenu(saved, menuData.categories));
           void refreshSessionOrders();
         } else {
           setBoundSession(null);
           setCart((prev) => reconcileCartWithMenu(prev, menuData.categories));
+          if (!qrToken && getStoredGuestToken()) {
+            const existingOrders = await apiRequest<SessionOrdersData>('/api/v1/orders/my-session', {
+              preserveGuestToken: true,
+            }).catch(() => null);
+            if (!active) return;
+            if (existingOrders && existingOrders.orders.length > 0) {
+              setSessionOrders(existingOrders);
+              setSessionSettled(true);
+              setLiveStatusMode(true);
+            } else {
+              clearStoredGuestToken();
+            }
+          }
         }
       })
       .catch((failure: { source?: 'qr' | 'menu'; err?: unknown }) => {
@@ -277,7 +300,7 @@ export function CustomerDinePage() {
     notify({
       type: 'error',
       title: 'Scan Your Table QR Code',
-      description: 'Scan the unique QR code placed on your table before confirming a cash order.',
+      description: 'Scan the unique QR code placed on your table before confirming your order.',
     });
   };
 
@@ -332,7 +355,7 @@ export function CustomerDinePage() {
       notify({
         type: 'success',
         title: `Order ${result.order.orderNumber} placed`,
-        description: `Cash bill ${result.bill.invoiceNumber} (${formatINR(result.bill.totalAmount)}) is PENDING cash payment.`,
+        description: `Bill ${result.bill.invoiceNumber} (${formatINR(result.bill.totalAmount)}) is open — pay cash at your table or pay by card from Live Status.`,
       });
     } catch (err) {
       if (
@@ -421,22 +444,34 @@ export function CustomerDinePage() {
     setCart([]);
     setSpecialInstructions('');
     setCartOpen(false);
+    setOrdersModalOpen(false);
     setVerifiedReceipt(verified);
 
     if (verified.tableFreed) {
-      clearStoredGuestToken();
-      setBoundSession(null);
-      setSessionOrders(null);
-      setOrdersModalOpen(false);
-    } else {
-      await refreshSessionOrders();
+      setSessionSettled(true);
     }
+    setLiveStatusMode(true);
+    await refreshSessionOrders();
 
     notify({
       type: 'success',
       title: 'Card Payment Confirmed (Test Mode)',
       description: `Receipt ${verified.receiptNumber ?? ''} · ${formatINR(verified.amountInr)} paid`,
     });
+  };
+
+  const handleFinishLiveStatusSession = () => {
+    setVerifiedReceipt(null);
+    setLiveStatusMode(false);
+    if (sessionSettled) {
+      clearStoredGuestToken();
+      setBoundSession(null);
+      setSessionOrders(null);
+      setSessionSettled(false);
+      if (qrToken) {
+        setReloadSeq((n) => n + 1);
+      }
+    }
   };
 
   const handleStripePaymentFailed = (message: string) => {
@@ -597,6 +632,115 @@ export function CustomerDinePage() {
     );
   }
 
+  // Dedicated Full-Page Live Order Status screen after payment or when tracking
+  if (liveStatusMode) {
+    const activeTableLabel =
+      boundSession?.table.label ?? sessionOrders?.orders[0]?.table?.label ?? 'Your Table';
+
+    return (
+      <div className="min-h-screen bg-ivory text-espresso">
+        <header className="sticky top-0 z-30 border-b border-champagne/90 bg-ivory/95 backdrop-blur-md">
+          <div className="mx-auto flex h-16 max-w-4xl items-center justify-between gap-3 px-4 sm:px-6">
+            <div className="flex min-w-0 items-center gap-3">
+              <BrandLogo size="md" />
+              <div className="min-w-0">
+                <span className="block truncate font-serif text-lg font-semibold leading-none text-espresso">
+                  {boundSession?.restaurant.name ?? menu?.restaurant.name ?? 'FoodForest'}
+                </span>
+                <p className="mt-1 truncate text-[11px] font-medium uppercase tracking-[0.14em] text-gold-text">
+                  {activeTableLabel} · Live Order Status
+                </p>
+              </div>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2">
+              {!sessionSettled && boundSession ? (
+                <Button size="sm" variant="secondary" onClick={() => setLiveStatusMode(false)}>
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  <span>Back to Menu</span>
+                </Button>
+              ) : (
+                <Button size="sm" variant="primary" onClick={handleFinishLiveStatusSession}>
+                  <span>{qrToken ? 'Start New Order' : 'Done · New Scan'}</span>
+                </Button>
+              )}
+            </div>
+          </div>
+        </header>
+
+        <main className="mx-auto max-w-4xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
+          <div className="overflow-hidden rounded-3xl border border-antique-gold/45 bg-espresso px-6 py-6 text-ivory shadow-editorial-lg sm:px-8">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-antique-gold/60 bg-walnut/40 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-gold-champagne">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  {verifiedReceipt?.status === 'PAID' || sessionSettled
+                    ? 'Payment Confirmed · Order Live'
+                    : 'Live Order Status'}
+                </span>
+                <h1 className="mt-3 font-serif text-2xl font-semibold tracking-tight sm:text-3xl">
+                  Live Kitchen & Table Tracker
+                </h1>
+                <p className="mt-1.5 text-sm text-champagne/90">
+                  Track your dishes in real time from kitchen confirmation until served at{' '}
+                  <strong className="text-ivory">{activeTableLabel}</strong>.
+                </p>
+              </div>
+
+              {verifiedReceipt && (
+                <div className="rounded-2xl border border-antique-gold/45 bg-ivory/10 px-4 py-3 text-right backdrop-blur-sm">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-gold-champagne">
+                    Paid Via Stripe Test
+                  </p>
+                  <p className="mt-0.5 tabular-nums font-serif text-xl font-semibold text-ivory">
+                    {formatINR(verifiedReceipt.amountInr)}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-champagne/85">
+                    {verifiedReceipt.receiptNumber ?? ''}
+                    {verifiedReceipt.cardLast4
+                      ? ` · ${verifiedReceipt.cardBrand ?? 'CARD'} •••• ${verifiedReceipt.cardLast4}`
+                      : ''}
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <LiveOrderStatusView
+            boundSession={boundSession}
+            sessionOrders={sessionOrders}
+            socketConnected={customerSocketConnected}
+            stripeEnabled={stripeEnabled}
+            stripePublishableKey={activePublishableKey}
+            sessionSettled={sessionSettled}
+            onCreateBillSettleIntent={handleCreateBillSettleIntent}
+            onStripeBillVerified={handleStripePaymentVerified}
+            onStripePaymentFailed={handleStripePaymentFailed}
+          />
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-champagne bg-cream/70 p-4 text-xs text-walnut">
+            <span>
+              {sessionSettled
+                ? 'Your bill is settled. This live tracker stays active so you can follow preparation until served.'
+                : 'Want to add more dishes? Return to the menu anytime.'}
+            </span>
+            {!sessionSettled && boundSession ? (
+              <Button size="sm" variant="gold" onClick={() => setLiveStatusMode(false)}>
+                Order More Dishes
+              </Button>
+            ) : (
+              <Button size="sm" variant="secondary" onClick={handleFinishLiveStatusSession}>
+                {qrToken ? 'Start New Order' : 'Return to Table Check-In'}
+              </Button>
+            )}
+          </div>
+        </main>
+
+        {verifiedReceiptModal}
+      </div>
+    );
+  }
+
   // Enforce strict QR-first workflow: customer must scan their table QR code first to open the menu
   if (!boundSession) {
     return (
@@ -649,8 +793,8 @@ export function CustomerDinePage() {
                       3
                     </span>
                     <span>
-                      <strong className="text-espresso">Pay Cash After Dining:</strong> Confirm your
-                      order and settle your cash bill in INR (₹) at your table or the counter.
+                      <strong className="text-espresso">Pay by Cash or Card:</strong> Confirm your
+                      order and pay using Cash or Card (Stripe Test Mode) in INR (₹).
                     </span>
                   </li>
                 </ol>
@@ -686,8 +830,8 @@ export function CustomerDinePage() {
               </span>
               <p className="mt-1 truncate text-[11px] font-medium uppercase tracking-[0.14em] text-gold-text">
                 {boundSession
-                  ? `${boundSession.table.label} · Cash Only · INR ₹`
-                  : 'Table QR Dining · Cash Only · INR ₹'}
+                  ? `${boundSession.table.label} · Cash & Card · INR ₹`
+                  : 'Table QR Dining · Cash & Card · INR ₹'}
               </p>
             </div>
           </div>
@@ -768,8 +912,8 @@ export function CustomerDinePage() {
               </h1>
               <div className="mt-4 h-px w-28 bg-gradient-to-r from-antique-gold to-transparent" />
               <p className="mt-4 max-w-xl text-sm leading-relaxed text-champagne/90 sm:text-base">
-                Explore freshly prepared signatures, tailor every portion to your palate, and
-                settle your bill in cash at the table or counter once served.
+                Explore freshly prepared signatures, tailor every portion to your palate, and pay
+                conveniently by cash or card.
               </p>
 
               <div className="mt-6 flex flex-wrap items-center gap-2.5 text-xs font-medium text-champagne">
@@ -778,8 +922,9 @@ export function CustomerDinePage() {
                   <span>{totalDishCount} Fresh Dishes</span>
                 </span>
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-ivory/15 bg-espresso/70 px-3 py-1 backdrop-blur-sm">
+                  <CreditCard className="h-3.5 w-3.5 text-gold-champagne" />
                   <Banknote className="h-3.5 w-3.5 text-gold-champagne" />
-                  <span>Cash Only · INR (₹)</span>
+                  <span>Cash &amp; Card · INR (₹)</span>
                 </span>
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-ivory/15 bg-espresso/70 px-3 py-1 backdrop-blur-sm">
                   <span>GST {taxRate}%</span>
@@ -806,7 +951,7 @@ export function CustomerDinePage() {
                       {boundSession.table.label}
                     </p>
                     <p className="mt-0.5 text-xs text-walnut">
-                      {boundSession.table.zone} · Orders link automatically to your table cash bill.
+                      {boundSession.table.zone} · Orders link automatically to your table bill.
                     </p>
                   </div>
 
@@ -890,7 +1035,7 @@ export function CustomerDinePage() {
                   </span>
                 </p>
                 <p className="text-xs text-walnut">
-                  {boundSession.table.label} · Tap to view live 5-step progress & cash bill
+                  {boundSession.table.label} · Tap to view live 5-step progress &amp; table bill
                 </p>
               </div>
             </div>
@@ -1025,8 +1170,7 @@ export function CustomerDinePage() {
             </span>
             <span className="mx-2 text-champagne">|</span>
             <span>
-              Individual Table QR Ordering ·{' '}
-              {stripeEnabled ? 'Cash & Card (Stripe Test Mode)' : 'Cash Only'} (INR ₹)
+              Individual Table QR Ordering · Cash &amp; Card Accepted (INR ₹)
             </span>
           </div>
           <Link
@@ -1058,7 +1202,7 @@ export function CustomerDinePage() {
                 <p className="text-sm font-semibold">
                   {cartTotals.count} {cartTotals.count === 1 ? 'item' : 'items'} in tray
                 </p>
-                <p className="text-xs text-champagne/80">Cash payment at restaurant</p>
+                <p className="text-xs text-champagne/80">Cash &amp; Card accepted</p>
               </div>
             </div>
             <div className="text-right">
@@ -1129,6 +1273,7 @@ export function CustomerDinePage() {
         socketConnected={customerSocketConnected}
         stripeEnabled={stripeEnabled}
         stripePublishableKey={activePublishableKey}
+        sessionSettled={sessionSettled}
         onCreateBillSettleIntent={handleCreateBillSettleIntent}
         onStripeBillVerified={handleStripePaymentVerified}
         onStripePaymentFailed={handleStripePaymentFailed}

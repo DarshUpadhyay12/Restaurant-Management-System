@@ -173,3 +173,4 @@ export const authenticateGuest = createAuthenticateGuest();
 export const authenticateGuestForPaymentVerify = createAuthenticateGuest({
   allowClosedSession: true,
 });
+export const authenticateGuestAllowClosed = authenticateGuestForPaymentVerify;
