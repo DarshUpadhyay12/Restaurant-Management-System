@@ -89,6 +89,7 @@ const mockTx = {
     count: vi.fn(),
   },
   tableSession: {
+    findUnique: vi.fn(),
     updateMany: vi.fn(),
     count: vi.fn(),
   },
@@ -612,5 +613,102 @@ describe('Stripe Test Mode Payments, Webhooks, Idempotency & Table Release', () 
     expect(dupRes.body.data.duplicate).toBe(true);
     expect(mockTx.payment.updateMany).not.toHaveBeenCalled();
     expect(mockTx.order.create).not.toHaveBeenCalled();
+  });
+
+  it('allows /stripe/verify to confirm PAID receipt even after webhook already closed the table session', async () => {
+    const token = signGuestSessionToken(
+      {
+        guestSessionId: GUEST_SESSION_ID,
+        tableSessionId: TABLE_SESSION_ID,
+        tableId: TABLE_ID,
+        restaurantId: RESTAURANT_ID,
+      },
+      60,
+    );
+    const cookie = `guest_session=${token}`;
+    const closedSessionRecord = {
+      id: GUEST_SESSION_ID,
+      tableSessionId: TABLE_SESSION_ID,
+      tokenHash: hashToken(token),
+      isActive: false,
+      expiresAt: new Date(Date.now() + 60_000),
+      tableSession: {
+        id: TABLE_SESSION_ID,
+        restaurantId: RESTAURANT_ID,
+        tableId: TABLE_ID,
+        status: TableSessionStatus.CLOSED,
+        table: {
+          status: TableStatus.AVAILABLE,
+          deletedAt: null,
+          isSelectable: true,
+          qrCodes: [{ id: 'qr-1', status: QrCodeStatus.ACTIVE }],
+        },
+      },
+    };
+
+    mockPrisma.guestSession.findUnique.mockResolvedValueOnce(closedSessionRecord);
+    mockPrisma.payment.findUnique.mockResolvedValueOnce({
+      id: PAYMENT_ID,
+      restaurantId: RESTAURANT_ID,
+      billId: BILL_ID,
+      stripePaymentIntentId: 'pi_test_webhook_first_1',
+      bill: { tableSessionId: TABLE_SESSION_ID },
+    });
+    mockRetrievePaymentIntent.mockResolvedValueOnce({
+      id: 'pi_test_webhook_first_1',
+      status: 'succeeded',
+      currency: 'inr',
+      amount_received: 21000,
+      latest_charge: {
+        id: 'ch_test_webhook_first_1',
+        payment_method_details: { card: { brand: 'visa', last4: '4242' } },
+      },
+    });
+    mockTx.payment.findUnique.mockResolvedValueOnce({
+      id: PAYMENT_ID,
+      restaurantId: RESTAURANT_ID,
+      billId: BILL_ID,
+      orderId: 'ord-webhook-first-1',
+      receiptNumber: 'RCP-20261222-RACE1',
+      stripePaymentIntentId: 'pi_test_webhook_first_1',
+      status: PaymentStatus.PAID,
+      method: PaymentMethod.CARD,
+      provider: 'STRIPE_TEST',
+      cardBrand: 'VISA',
+      cardLast4: '4242',
+      amount: new Prisma.Decimal('210.00'),
+      paidAt: new Date(),
+      bill: {
+        id: BILL_ID,
+        tableId: TABLE_ID,
+        tableSessionId: TABLE_SESSION_ID,
+        totalAmount: new Prisma.Decimal('210.00'),
+        paidAmount: new Prisma.Decimal('210.00'),
+      },
+    });
+    mockTx.tableSession.findUnique.mockResolvedValueOnce({
+      status: TableSessionStatus.CLOSED,
+    });
+
+    const verifyRes = await request(app)
+      .post('/api/v1/payments/stripe/verify')
+      .set('Cookie', [cookie])
+      .send({ paymentIntentId: 'pi_test_webhook_first_1' });
+
+    expect(verifyRes.status).toBe(200);
+    expect(verifyRes.body.data.status).toBe(PaymentStatus.PAID);
+    expect(verifyRes.body.data.receiptNumber).toBe('RCP-20261222-RACE1');
+    expect(verifyRes.body.data.tableFreed).toBe(true);
+    expect(verifyRes.body.data.alreadyProcessed).toBe(true);
+
+    // Closed sessions must still be rejected on normal order placement
+    mockPrisma.guestSession.findUnique.mockResolvedValueOnce(closedSessionRecord);
+    const closedOrderRes = await request(app)
+      .post('/api/v1/orders')
+      .set('Cookie', [cookie])
+      .send({ items: [{ menuItemId: MENU_ITEM_ID, quantity: 1, modifierOptionIds: [] }] });
+
+    expect(closedOrderRes.status).toBe(401);
+    expect(closedOrderRes.body.error.code).toBe('GUEST_SESSION_EXPIRED');
   });
 });

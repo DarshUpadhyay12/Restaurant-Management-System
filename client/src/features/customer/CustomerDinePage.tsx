@@ -103,7 +103,9 @@ export function CustomerDinePage() {
 
   const refreshSessionOrders = useCallback(async () => {
     try {
-      const data = await apiRequest<SessionOrdersData>('/api/v1/orders/my-session');
+      const data = await apiRequest<SessionOrdersData>('/api/v1/orders/my-session', {
+        preserveGuestToken: true,
+      });
       setSessionOrders(data);
     } catch {
       // Guest session not bound or expired
@@ -351,43 +353,65 @@ export function CustomerDinePage() {
   };
 
   const handleCreateStripeCartIntent = async () => {
-    return apiRequest<{
-      paymentIntentId: string;
-      clientSecret: string | null;
-    }>('/api/v1/payments/stripe/create-intent', {
-      method: 'POST',
-      headers: {
-        'Idempotency-Key': idempotencyKeyRef.current,
-      },
-      body: JSON.stringify({
-        mode: 'CART_CHECKOUT',
-        idempotencyKey: idempotencyKeyRef.current,
-        specialInstructions: specialInstructions.trim() || undefined,
-        items: cart.map((c) => ({
-          menuItemId: c.menuItem.id,
-          quantity: c.quantity,
-          notes: c.notes || undefined,
-          modifierOptionIds: c.selectedOptionIds,
-        })),
-      }),
-    });
+    try {
+      return await apiRequest<{
+        paymentIntentId: string;
+        clientSecret: string | null;
+      }>('/api/v1/payments/stripe/create-intent', {
+        method: 'POST',
+        headers: {
+          'Idempotency-Key': idempotencyKeyRef.current,
+        },
+        body: JSON.stringify({
+          mode: 'CART_CHECKOUT',
+          idempotencyKey: idempotencyKeyRef.current,
+          specialInstructions: specialInstructions.trim() || undefined,
+          items: cart.map((c) => ({
+            menuItemId: c.menuItem.id,
+            quantity: c.quantity,
+            notes: c.notes || undefined,
+            modifierOptionIds: c.selectedOptionIds,
+          })),
+        }),
+      });
+    } catch (err) {
+      if (
+        err instanceof ApiRequestError &&
+        (err.code.startsWith('GUEST_SESSION_') || err.code === 'TABLE_UNAVAILABLE')
+      ) {
+        setCartOpen(false);
+        setBoundSession(null);
+      }
+      throw err;
+    }
   };
 
   const handleCreateBillSettleIntent = async (billId: string) => {
-    return apiRequest<{
-      paymentIntentId: string;
-      clientSecret: string | null;
-    }>('/api/v1/payments/stripe/create-intent', {
-      method: 'POST',
-      headers: {
-        'Idempotency-Key': billSettleIdemRef.current,
-      },
-      body: JSON.stringify({
-        mode: 'SETTLE_BILL',
-        billId,
-        idempotencyKey: billSettleIdemRef.current,
-      }),
-    });
+    try {
+      return await apiRequest<{
+        paymentIntentId: string;
+        clientSecret: string | null;
+      }>('/api/v1/payments/stripe/create-intent', {
+        method: 'POST',
+        headers: {
+          'Idempotency-Key': billSettleIdemRef.current,
+        },
+        body: JSON.stringify({
+          mode: 'SETTLE_BILL',
+          billId,
+          idempotencyKey: billSettleIdemRef.current,
+        }),
+      });
+    } catch (err) {
+      if (
+        err instanceof ApiRequestError &&
+        (err.code.startsWith('GUEST_SESSION_') || err.code === 'TABLE_UNAVAILABLE')
+      ) {
+        setOrdersModalOpen(false);
+        setBoundSession(null);
+      }
+      throw err;
+    }
   };
 
   const handleStripePaymentVerified = async (verified: VerifiedStripePaymentResult) => {
@@ -459,6 +483,65 @@ export function CustomerDinePage() {
     }
     return counts;
   }, [cart]);
+
+  const verifiedReceiptModal = (
+    <Modal
+      open={Boolean(verifiedReceipt)}
+      onClose={() => setVerifiedReceipt(null)}
+      title="Payment Confirmed (Stripe Test Mode)"
+      subtitle={
+        verifiedReceipt?.receiptNumber
+          ? `Receipt ${verifiedReceipt.receiptNumber}`
+          : 'Verified online payment'
+      }
+      maxWidthClass="max-w-md"
+    >
+      {verifiedReceipt && (
+        <div className="space-y-4 text-sm text-espresso">
+          <div className="rounded-2xl border border-sage/40 bg-sage/10 p-4">
+            <div className="flex items-center gap-2 font-semibold text-sage">
+              <CheckCircle2 className="h-5 w-5" />
+              <span>Test Card Payment Verified</span>
+            </div>
+            <p className="mt-1.5 text-xs leading-relaxed text-walnut">
+              {verifiedReceipt.tableFreed
+                ? 'All orders for your table session are paid in full and the table has been released.'
+                : 'Payment recorded toward your table bill.'}
+            </p>
+          </div>
+
+          <div className="space-y-2 rounded-xl border border-champagne bg-cream/65 p-4 text-xs">
+            <div className="flex justify-between">
+              <span className="text-walnut">Amount Paid</span>
+              <span className="tabular-nums font-bold text-espresso">
+                {formatINR(verifiedReceipt.amountInr)}
+              </span>
+            </div>
+            {verifiedReceipt.cardLast4 && (
+              <div className="flex justify-between">
+                <span className="text-walnut">Card</span>
+                <span className="font-semibold text-espresso">
+                  {verifiedReceipt.cardBrand ?? 'CARD'} •••• {verifiedReceipt.cardLast4}
+                </span>
+              </div>
+            )}
+            {verifiedReceipt.stripePaymentIntentId && (
+              <div className="flex justify-between gap-2">
+                <span className="text-walnut">Transaction ID</span>
+                <span className="truncate font-mono text-[11px] text-espresso">
+                  {verifiedReceipt.stripePaymentIntentId}
+                </span>
+              </div>
+            )}
+          </div>
+
+          <Button className="w-full" onClick={() => setVerifiedReceipt(null)}>
+            Done
+          </Button>
+        </div>
+      )}
+    </Modal>
+  );
 
   if (loading) {
     return (
@@ -585,6 +668,7 @@ export function CustomerDinePage() {
             </div>
           </div>
         </div>
+        {verifiedReceiptModal}
       </div>
     );
   }
@@ -1051,62 +1135,7 @@ export function CustomerDinePage() {
       />
 
       {/* Verified Stripe Test Payment Receipt Modal */}
-      <Modal
-        open={Boolean(verifiedReceipt)}
-        onClose={() => setVerifiedReceipt(null)}
-        title="Payment Confirmed (Stripe Test Mode)"
-        subtitle={
-          verifiedReceipt?.receiptNumber
-            ? `Receipt ${verifiedReceipt.receiptNumber}`
-            : 'Verified online payment'
-        }
-        maxWidthClass="max-w-md"
-      >
-        {verifiedReceipt && (
-          <div className="space-y-4 text-sm text-espresso">
-            <div className="rounded-2xl border border-sage/40 bg-sage/10 p-4">
-              <div className="flex items-center gap-2 font-semibold text-sage">
-                <CheckCircle2 className="h-5 w-5" />
-                <span>Test Card Payment Verified</span>
-              </div>
-              <p className="mt-1.5 text-xs leading-relaxed text-walnut">
-                {verifiedReceipt.tableFreed
-                  ? 'All orders for your table session are paid in full and the table has been released.'
-                  : 'Payment recorded toward your table bill.'}
-              </p>
-            </div>
-
-            <div className="space-y-2 rounded-xl border border-champagne bg-cream/65 p-4 text-xs">
-              <div className="flex justify-between">
-                <span className="text-walnut">Amount Paid</span>
-                <span className="tabular-nums font-bold text-espresso">
-                  {formatINR(verifiedReceipt.amountInr)}
-                </span>
-              </div>
-              {verifiedReceipt.cardLast4 && (
-                <div className="flex justify-between">
-                  <span className="text-walnut">Card</span>
-                  <span className="font-semibold text-espresso">
-                    {verifiedReceipt.cardBrand ?? 'CARD'} •••• {verifiedReceipt.cardLast4}
-                  </span>
-                </div>
-              )}
-              {verifiedReceipt.stripePaymentIntentId && (
-                <div className="flex justify-between gap-2">
-                  <span className="text-walnut">Transaction ID</span>
-                  <span className="truncate font-mono text-[11px] text-espresso">
-                    {verifiedReceipt.stripePaymentIntentId}
-                  </span>
-                </div>
-              )}
-            </div>
-
-            <Button className="w-full" onClick={() => setVerifiedReceipt(null)}>
-              Done
-            </Button>
-          </div>
-        )}
-      </Modal>
+      {verifiedReceiptModal}
 
       {/* AI Restaurant Assistant Slot Modal (Phase 8) */}
       <Modal

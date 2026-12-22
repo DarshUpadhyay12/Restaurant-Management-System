@@ -1,7 +1,11 @@
 import { Router } from 'express';
 import { PaymentMethod, PaymentStatus, UserRole } from '@prisma/client';
 import { prisma } from '../../config/prisma.js';
-import { authenticateGuest, authenticateStaff } from '../../middleware/auth.middleware.js';
+import {
+  authenticateGuest,
+  authenticateGuestForPaymentVerify,
+  authenticateStaff,
+} from '../../middleware/auth.middleware.js';
 import { asyncHandler } from '../../middleware/error.middleware.js';
 import { requireRoles } from '../../middleware/rbac.middleware.js';
 import { validate } from '../../middleware/validate.middleware.js';
@@ -75,7 +79,7 @@ paymentRouter.post(
 
 paymentRouter.post(
   '/stripe/verify',
-  authenticateGuest,
+  authenticateGuestForPaymentVerify,
   validate({ body: verifyStripeIntentSchema }),
   asyncHandler(async (req, res) => {
     const { paymentIntentId } = req.body as { paymentIntentId: string };

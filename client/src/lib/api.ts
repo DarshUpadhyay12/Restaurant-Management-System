@@ -136,7 +136,11 @@ async function fetchWithStaffAuth(
 
 export async function apiRequest<T>(
   path: string,
-  options: RequestInit & { auth?: boolean; retryOn401?: boolean } = {},
+  options: RequestInit & {
+    auth?: boolean;
+    retryOn401?: boolean;
+    preserveGuestToken?: boolean;
+  } = {},
 ): Promise<T> {
   const res = await fetchWithStaffAuth(path, options);
 
@@ -150,6 +154,7 @@ export async function apiRequest<T>(
     const errCode = payload.error?.code ?? 'REQUEST_FAILED';
     if (
       !options.auth &&
+      !options.preserveGuestToken &&
       (errCode === 'GUEST_SESSION_REQUIRED' ||
         errCode === 'GUEST_SESSION_INVALID' ||
         errCode === 'GUEST_SESSION_EXPIRED' ||

@@ -79,87 +79,97 @@ export async function authenticateStaff(
   }
 }
 
-export async function authenticateGuest(
-  req: Request,
-  _res: Response,
-  next: NextFunction,
-): Promise<void> {
-  try {
-    const token = extractGuestToken(req);
-    if (!token) {
-      throw new AppError(401, 'GUEST_SESSION_REQUIRED', 'Please scan the QR code placed on your table');
-    }
-
-    let payload;
+export function createAuthenticateGuest(options: { allowClosedSession?: boolean } = {}) {
+  return async function guestAuthMiddleware(
+    req: Request,
+    _res: Response,
+    next: NextFunction,
+  ): Promise<void> {
     try {
-      payload = verifyGuestSessionToken(token);
-    } catch {
-      throw new AppError(401, 'GUEST_SESSION_INVALID', 'Guest table session is invalid or expired');
-    }
+      const token = extractGuestToken(req);
+      if (!token) {
+        throw new AppError(401, 'GUEST_SESSION_REQUIRED', 'Please scan the QR code placed on your table');
+      }
 
-    const tokenHash = hashToken(token);
-    const guestSession = await prisma.guestSession.findUnique({
-      where: { tokenHash },
-      include: {
-        tableSession: {
-          select: {
-            id: true,
-            status: true,
-            tableId: true,
-            restaurantId: true,
-            table: {
-              select: {
-                status: true,
-                deletedAt: true,
-                isSelectable: true,
-                qrCodes: {
-                  where: { status: 'ACTIVE' },
-                  take: 1,
-                  select: { id: true },
+      try {
+        verifyGuestSessionToken(token);
+      } catch {
+        throw new AppError(401, 'GUEST_SESSION_INVALID', 'Guest table session is invalid or expired');
+      }
+
+      const tokenHash = hashToken(token);
+      const guestSession = await prisma.guestSession.findUnique({
+        where: { tokenHash },
+        include: {
+          tableSession: {
+            select: {
+              id: true,
+              status: true,
+              tableId: true,
+              restaurantId: true,
+              table: {
+                select: {
+                  status: true,
+                  deletedAt: true,
+                  isSelectable: true,
+                  qrCodes: {
+                    where: { status: 'ACTIVE' },
+                    take: 1,
+                    select: { id: true },
+                  },
                 },
               },
             },
           },
         },
-      },
-    });
+      });
 
-    if (
-      !guestSession ||
-      !guestSession.isActive ||
-      guestSession.expiresAt < new Date() ||
-      guestSession.tableSession.status === 'CLOSED'
-    ) {
-      throw new AppError(401, 'GUEST_SESSION_EXPIRED', 'Table session has ended. Please scan your table QR again.');
-    }
-
-    const tableMeta = guestSession.tableSession.table;
-    if (tableMeta) {
-      if (tableMeta.deletedAt !== null || tableMeta.status === 'OUT_OF_SERVICE' || !tableMeta.isSelectable) {
-        throw new AppError(403, 'TABLE_UNAVAILABLE', 'This table is currently disabled or unavailable.');
+      if (!guestSession || guestSession.expiresAt < new Date()) {
+        throw new AppError(401, 'GUEST_SESSION_EXPIRED', 'Table session has ended. Please scan your table QR again.');
       }
-      if (!tableMeta.qrCodes || tableMeta.qrCodes.length === 0) {
-        throw new AppError(401, 'GUEST_SESSION_REVOKED', 'This table QR code has been revoked. Please ask a staff member.');
+
+      // Allow payment verification calls to read receipts even if the Stripe webhook
+      // finalized the payment and closed the table session milliseconds earlier.
+      if (
+        !options.allowClosedSession &&
+        (!guestSession.isActive || guestSession.tableSession.status === 'CLOSED')
+      ) {
+        throw new AppError(401, 'GUEST_SESSION_EXPIRED', 'Table session has ended. Please scan your table QR again.');
       }
+
+      const tableMeta = guestSession.tableSession.table;
+      if (tableMeta) {
+        if (tableMeta.deletedAt !== null || tableMeta.status === 'OUT_OF_SERVICE' || !tableMeta.isSelectable) {
+          throw new AppError(403, 'TABLE_UNAVAILABLE', 'This table is currently disabled or unavailable.');
+        }
+        if (!tableMeta.qrCodes || tableMeta.qrCodes.length === 0) {
+          throw new AppError(401, 'GUEST_SESSION_REVOKED', 'This table QR code has been revoked. Please ask a staff member.');
+        }
+      }
+
+      const currentUaHash = hashMetadata(req.headers['user-agent']);
+      if (guestSession.userAgentHash && currentUaHash && guestSession.userAgentHash !== currentUaHash) {
+        logger.warn(
+          { guestSessionId: guestSession.id, tableSessionId: guestSession.tableSessionId },
+          'Guest session user-agent changed mid-session',
+        );
+      }
+
+      req.guestSession = {
+        guestSessionId: guestSession.id,
+        tableSessionId: guestSession.tableSessionId,
+        tableId: guestSession.tableSession.tableId,
+        restaurantId: guestSession.tableSession.restaurantId,
+      };
+
+      next();
+    } catch (err) {
+      next(err);
     }
-
-    const currentUaHash = hashMetadata(req.headers['user-agent']);
-    if (guestSession.userAgentHash && currentUaHash && guestSession.userAgentHash !== currentUaHash) {
-      logger.warn(
-        { guestSessionId: guestSession.id, tableSessionId: guestSession.tableSessionId },
-        'Guest session user-agent changed mid-session',
-      );
-    }
-
-    req.guestSession = {
-      guestSessionId: guestSession.id,
-      tableSessionId: guestSession.tableSessionId,
-      tableId: guestSession.tableSession.tableId,
-      restaurantId: guestSession.tableSession.restaurantId,
-    };
-
-    next();
-  } catch (err) {
-    next(err);
-  }
+  };
 }
+
+export const authenticateGuest = createAuthenticateGuest();
+export const authenticateGuestForPaymentVerify = createAuthenticateGuest({
+  allowClosedSession: true,
+});

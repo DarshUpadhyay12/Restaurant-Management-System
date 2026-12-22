@@ -5,6 +5,7 @@ import {
   PaymentMethod,
   PaymentStatus,
   Prisma,
+  TableSessionStatus,
 } from '@prisma/client';
 import { OrderStatus as SharedOrderStatus } from '@qrms/shared';
 import { parseEnv } from '../../config/env.js';
@@ -347,10 +348,16 @@ export class StripePaymentService {
     }
 
     if (payment.status === PaymentStatus.PAID) {
+      const closedSession = payment.bill.tableSessionId
+        ? await tx.tableSession?.findUnique?.({
+            where: { id: payment.bill.tableSessionId },
+            select: { status: true },
+          })
+        : null;
       return {
         payment,
         alreadyProcessed: true,
-        tableFreed: false,
+        tableFreed: closedSession?.status === TableSessionStatus.CLOSED,
         createdOrderPayload: null,
         billTotalAmount: Number(payment.bill.totalAmount.toFixed(2)),
       };
@@ -382,10 +389,16 @@ export class StripePaymentService {
 
     if (claimed.count !== 1) {
       const latest = await tx.payment.findUniqueOrThrow({ where: { id: payment.id } });
+      const closedSession = payment.bill.tableSessionId
+        ? await tx.tableSession?.findUnique?.({
+            where: { id: payment.bill.tableSessionId },
+            select: { status: true },
+          })
+        : null;
       return {
         payment: latest,
         alreadyProcessed: true,
-        tableFreed: false,
+        tableFreed: closedSession?.status === TableSessionStatus.CLOSED,
         createdOrderPayload: null,
         billTotalAmount: Number(payment.bill.totalAmount.toFixed(2)),
       };
