@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { prisma } from '../../config/prisma.js';
 import { asyncHandler } from '../../middleware/error.middleware.js';
+import { isStripeTestModeEnabled } from '../payments/stripe-payment.service.js';
 
 export const healthRouter = Router();
 
@@ -22,7 +23,7 @@ healthRouter.get(
         status: dbConnected ? 'healthy' : 'degraded',
         database: dbConnected ? 'connected' : 'disconnected',
         currency: 'INR',
-        paymentMode: 'CASH_ONLY',
+        paymentMode: isStripeTestModeEnabled() ? 'CASH_OR_CARD_TEST' : 'CASH_ONLY',
         timestamp: new Date().toISOString(),
       },
     });

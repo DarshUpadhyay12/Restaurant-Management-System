@@ -198,6 +198,11 @@ describe('Stripe Test Mode Payments, Webhooks, Idempotency & Table Release', () 
     });
     expect(JSON.stringify(configRes.body)).not.toContain('sk_test_');
     expect(JSON.stringify(configRes.body)).not.toContain('whsec_');
+
+    mockPrisma.$queryRaw.mockResolvedValueOnce([{ '?column?': 1 }]);
+    const healthRes = await request(app).get('/api/v1/health');
+    expect(healthRes.status).toBe(200);
+    expect(healthRes.body.data.paymentMode).toBe('CASH_OR_CARD_TEST');
   });
 
   it('creates an idempotent PaymentIntent using server-computed INR paise totals', async () => {

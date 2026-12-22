@@ -20,6 +20,9 @@ process.env.DATABASE_URL = 'postgresql://postgres:test@localhost:5432/restaurant
 process.env.JWT_ACCESS_SECRET = 'test-access-secret-minimum-32-chars-12345';
 process.env.JWT_REFRESH_SECRET = 'test-refresh-secret-minimum-32-chars-12345';
 process.env.GUEST_SESSION_SECRET = 'test-guest-secret-minimum-32-chars-123456';
+process.env.STRIPE_SECRET_KEY = '';
+process.env.STRIPE_PUBLISHABLE_KEY = '';
+process.env.STRIPE_WEBHOOK_SECRET = '';
 
 const mockTx = {
   staffRefreshToken: {
