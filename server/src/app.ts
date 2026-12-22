@@ -5,7 +5,7 @@ import express from 'express';
 import helmet from 'helmet';
 import { pinoHttp } from 'pino-http';
 import { env } from './config/env.js';
-import { errorHandler, notFoundHandler } from './middleware/error.middleware.js';
+import { AppError, errorHandler, notFoundHandler } from './middleware/error.middleware.js';
 import { globalRateLimiter } from './middleware/rateLimit.middleware.js';
 import { apiV1Router } from './routes/index.js';
 import { logger } from './utils/logger.js';
@@ -31,7 +31,7 @@ export function createApp() {
           callback(null, true);
           return;
         }
-        callback(new Error('Origin not allowed by CORS'));
+        callback(new AppError(403, 'CORS_ORIGIN_FORBIDDEN', 'Origin not allowed by CORS'));
       },
       credentials: true,
     }),
@@ -56,6 +56,15 @@ export function createApp() {
   if (env.NODE_ENV !== 'test') {
     app.use(pinoHttp({ logger }));
   }
+
+  app.get('/', (_req, res) => {
+    res.status(200).json({
+      success: true,
+      service: 'FoodForest API',
+      status: 'ok',
+      health: '/api/v1/health',
+    });
+  });
 
   app.use('/api/v1', apiV1Router);
 

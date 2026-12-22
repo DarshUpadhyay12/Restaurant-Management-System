@@ -168,6 +168,19 @@ describe('Environment & Healthcheck', () => {
     expect(res.body.data.paymentMode).toBe('CASH_ONLY');
   });
 
+  it('GET / returns 200 status info and disallowed CORS Origin returns 403', async () => {
+    const rootRes = await request(app).get('/');
+    expect(rootRes.status).toBe(200);
+    expect(rootRes.body.success).toBe(true);
+    expect(rootRes.body.health).toBe('/api/v1/health');
+
+    const corsRes = await request(app)
+      .get('/api/v1/menu')
+      .set('Origin', 'https://untrusted-origin.example.com');
+    expect(corsRes.status).toBe(403);
+    expect(corsRes.body.error.code).toBe('CORS_ORIGIN_FORBIDDEN');
+  });
+
   it('GET /api/v1/health returns 503 when PostgreSQL is unreachable', async () => {
     mockPrisma.$queryRaw.mockRejectedValueOnce(new Error('Connection refused'));
     const res = await request(app).get('/api/v1/health');
